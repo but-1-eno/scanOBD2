@@ -15,10 +15,12 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -70,20 +72,20 @@ import androidx.compose.ui.unit.dp
 import java.util.Locale
 import kotlin.math.roundToInt
 
-private const val GAUGE_MAX_RPM = 7000
-private val Portuguese = Locale.forLanguageTag("pt-BR")
-private val ScreenTitles = listOf("DIREÇÃO", "MECÂNICA", "SENSORES", "CONFIG")
+internal const val GAUGE_MAX_RPM = 7000
+internal val Portuguese = Locale.forLanguageTag("pt-BR")
+internal val ScreenTitles = listOf("DIREÇÃO", "DIREÇÃO · PEDAL", "MECÂNICA", "SENSORES", "CONFIG")
 
-private val RecBgActive = Color(0xFF1B0B0B)
-private val RecBorderActive = Color(0xFFFF2A2A)
-private val RecBgIdle = Color(0xFF12161A)
-private val RecBorderIdle = Color(0xFF475569)
+internal val RecBgActive = Color(0xFF1B0B0B)
+internal val RecBorderActive = Color(0xFFFF2A2A)
+internal val RecBgIdle = Color(0xFF12161A)
+internal val RecBorderIdle = Color(0xFF475569)
 
 /**
  * Viewport-proportional metric helper guaranteeing 100% zero-scroll scaling across
  * portrait, landscape, phones, and automotive head-units regardless of system fontScale.
  */
-private class UiScale(
+internal class UiScale(
     val isLandscape: Boolean,
     val factor: Float,
     private val density: Density,
@@ -123,12 +125,14 @@ internal fun ObdTheme(
 internal fun Hud(
     state: HudState,
     onConnect: () -> Unit,
+    onExit: () -> Unit,
     onDisconnect: () -> Unit,
     onSimulate: () -> Unit,
     onResetAverage: () -> Unit,
     onToggleRecording: () -> Unit,
     onSelectBackground: (String) -> Boolean,
     onSetStrongBorders: (Boolean) -> Unit,
+    onSetVerticalRpmLayout: (Boolean) -> Unit,
     onAdjustShiftRpm: (Int) -> Unit,
     onResetThemeDefaults: () -> Unit,
 ) {
@@ -173,55 +177,82 @@ internal fun Hud(
             val pad = ui.dp(10f)
             val gap = ui.dp(7f)
 
-            Column(
-                Modifier
-                    .fillMaxSize()
-                    .padding(pad),
-                verticalArrangement = Arrangement.spacedBy(gap),
-            ) {
-                TopRpmAndRecBar(
+            if (state.verticalRpmLayout) {
+                VerticalRpmClusterLayout(
                     state = state,
                     palette = palette,
                     ui = ui,
+                    pagerState = pagerState,
+                    onConnect = onConnect,
+                    onExit = onExit,
+                    onDisconnect = onDisconnect,
+                    onSimulate = onSimulate,
+                    onResetAverage = onResetAverage,
                     onToggleRecording = onToggleRecording,
+                    onSelectBackground = onSelectBackground,
+                    onSetStrongBorders = onSetStrongBorders,
+                    onSetVerticalRpmLayout = onSetVerticalRpmLayout,
+                    onAdjustShiftRpm = onAdjustShiftRpm,
+                    onResetThemeDefaults = onResetThemeDefaults,
                 )
-                if (state.isActivelyRecording) {
-                    RecordingIndicator(ui)
-                }
-                StatusStrip(
-                    state = state,
-                    currentPage = pagerState.currentPage,
-                    pageCount = ScreenTitles.size,
-                    palette = palette,
-                    ui = ui,
-                )
-                HorizontalPager(
-                    state = pagerState,
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth(),
-                ) { page ->
-                    Box(
-                        Modifier
-                            .fillMaxSize()
-                            .padding(horizontal = ui.dp(1f)),
-                    ) {
-                        when (page) {
-                            0 -> DirecaoScreen(state, palette, ui, onResetAverage)
-                            1 -> MecanicaScreen(state, palette, ui)
-                            2 -> SensoresScreen(state, palette, ui)
-                            else -> ConfigScreen(
-                                state = state,
-                                palette = palette,
-                                ui = ui,
-                                onConnect = onConnect,
-                                onDisconnect = onDisconnect,
-                                onSimulate = onSimulate,
-                                onSelectBackground = onSelectBackground,
-                                onSetStrongBorders = onSetStrongBorders,
-                                onAdjustShiftRpm = onAdjustShiftRpm,
-                                onResetThemeDefaults = onResetThemeDefaults,
-                            )
+            } else {
+                Column(
+                    Modifier
+                        .fillMaxSize()
+                        .padding(pad),
+                    verticalArrangement = Arrangement.spacedBy(gap),
+                ) {
+                    TopRpmAndRecBar(
+                        state = state,
+                        palette = palette,
+                        ui = ui,
+                        onToggleRecording = onToggleRecording,
+                    )
+                    if (state.isActivelyRecording) {
+                        RecordingIndicator(ui)
+                    } else if (state.mode == HudState.Mode.Disconnected || state.mode == HudState.Mode.Simulation) {
+                        ConnectObdButton(label = "CONECTAR OBD", enabled = true, palette = palette, ui = ui, onClick = onConnect)
+                    } else if (state.mode == HudState.Mode.Connecting) {
+                        ConnectObdButton(label = "CONECTANDO...", enabled = false, palette = palette, ui = ui, onClick = {})
+                    }
+                    StatusStrip(
+                        state = state,
+                        currentPage = pagerState.currentPage,
+                        pageCount = ScreenTitles.size,
+                        palette = palette,
+                        ui = ui,
+                    )
+                    HorizontalPager(
+                        state = pagerState,
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth(),
+                    ) { page ->
+                        Box(
+                            Modifier
+                                .fillMaxSize()
+                                .padding(horizontal = ui.dp(1f)),
+                        ) {
+                            when (page) {
+                                0 -> DirecaoScreen(state, palette, ui, onResetAverage, showPedalBar = false)
+                                1 -> DirecaoScreen(state, palette, ui, onResetAverage, showPedalBar = true)
+                                2 -> MecanicaScreen(state, palette, ui)
+                                3 -> SensoresScreen(state, palette, ui)
+                                else -> ConfigScreen(
+                                    state = state,
+                                    palette = palette,
+                                    ui = ui,
+                                    onConnect = onConnect,
+                                    onExit = onExit,
+                                    onDisconnect = onDisconnect,
+                                    onSimulate = onSimulate,
+                                    onSelectBackground = onSelectBackground,
+                                    onSetStrongBorders = onSetStrongBorders,
+                                    onSetVerticalRpmLayout = onSetVerticalRpmLayout,
+                                    onAdjustShiftRpm = onAdjustShiftRpm,
+                                    onResetThemeDefaults = onResetThemeDefaults,
+                                )
+                            }
                         }
                     }
                 }
@@ -401,6 +432,38 @@ private fun TopRpmAndRecBar(
             ui = ui,
             onClick = onToggleRecording,
         )
+    }
+}
+
+@Composable
+private fun ConnectObdButton(
+    label: String,
+    enabled: Boolean,
+    palette: HudPalette,
+    ui: UiScale,
+    onClick: () -> Unit,
+) {
+    val shape = RoundedCornerShape(ui.dp(6f))
+    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+        Box(
+            Modifier
+                .alpha(if (enabled) 1f else 0.5f)
+                .clip(shape)
+                .background(palette.cardAlt)
+                .border(1.dp, palette.border, shape)
+                .clickable(enabled = enabled, onClick = onClick)
+                .padding(horizontal = ui.dp(14f), vertical = ui.dp(2.5f)),
+        ) {
+            HudText(
+                text = label,
+                color = if (enabled) palette.green else palette.muted,
+                fontFamily = FontFamily.Monospace,
+                fontWeight = FontWeight.Bold,
+                fontSize = ui.sp(9.5f),
+                letterSpacing = ui.sp(0.8f),
+                maxLines = 1,
+            )
+        }
     }
 }
 
@@ -625,96 +688,197 @@ private fun StatusStrip(
 // ============================================================================
 
 @Composable
-private fun DirecaoScreen(
+internal fun DirecaoScreen(
     state: HudState,
     palette: HudPalette,
     ui: UiScale,
     onResetAverage: () -> Unit,
+    showPedalBar: Boolean = false,
+    showMapInsteadOfRpm: Boolean = false,
 ) {
     val gap = ui.dp(7f)
-    if (ui.isLandscape) {
+    val content: @Composable (Modifier) -> Unit = { contentModifier ->
+        if (ui.isLandscape) {
+            Row(
+                contentModifier,
+                horizontalArrangement = Arrangement.spacedBy(gap),
+            ) {
+                Column(
+                    Modifier
+                        .weight(1f)
+                        .fillMaxHeight(),
+                    verticalArrangement = Arrangement.spacedBy(gap),
+                ) {
+                    AdvanceCard(state, palette, ui, Modifier.weight(1f).fillMaxWidth())
+                    CoolantNumberCard(state, palette, ui, Modifier.weight(1f).fillMaxWidth())
+                    LoadSegmentedCard(state, palette, ui, Modifier.weight(1f).fillMaxWidth())
+                }
+                CenterStageCard(
+                    state = state,
+                    palette = palette,
+                    ui = ui,
+                    modifier = Modifier
+                        .weight(1.32f)
+                        .fillMaxHeight(),
+                    showMapInsteadOfRpm = showMapInsteadOfRpm,
+                )
+                Column(
+                    Modifier
+                        .weight(1f)
+                        .fillMaxHeight(),
+                    verticalArrangement = Arrangement.spacedBy(gap),
+                ) {
+                    LambdaClusterCard(state, palette, ui, Modifier.weight(1.05f).fillMaxWidth())
+                    ConsumptionClusterCard(state, palette, ui, onResetAverage, Modifier.weight(1.25f).fillMaxWidth())
+                }
+            }
+        } else {
+            Column(
+                contentModifier,
+                verticalArrangement = Arrangement.spacedBy(gap),
+            ) {
+                CenterStageCard(
+                    state = state,
+                    palette = palette,
+                    ui = ui,
+                    modifier = Modifier
+                        .weight(1.35f)
+                        .fillMaxWidth(),
+                    showMapInsteadOfRpm = showMapInsteadOfRpm,
+                )
+                Row(
+                    Modifier
+                        .weight(0.95f)
+                        .fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(gap),
+                ) {
+                    AdvanceCard(state, palette, ui, Modifier.weight(1f).fillMaxHeight())
+                    CoolantNumberCard(state, palette, ui, Modifier.weight(1f).fillMaxHeight())
+                }
+                Row(
+                    Modifier
+                        .weight(1f)
+                        .fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(gap),
+                ) {
+                    LoadSegmentedCard(state, palette, ui, Modifier.weight(1f).fillMaxHeight())
+                    LambdaClusterCard(state, palette, ui, Modifier.weight(1f).fillMaxHeight())
+                }
+                ConsumptionClusterCard(
+                    state = state,
+                    palette = palette,
+                    ui = ui,
+                    onResetAverage = onResetAverage,
+                    modifier = Modifier
+                        .weight(0.95f)
+                        .fillMaxWidth(),
+                )
+            }
+        }
+    }
+
+    if (showPedalBar) {
         Row(
             Modifier.fillMaxSize(),
             horizontalArrangement = Arrangement.spacedBy(gap),
         ) {
-            Column(
-                Modifier
-                    .weight(1f)
-                    .fillMaxHeight(),
-                verticalArrangement = Arrangement.spacedBy(gap),
-            ) {
-                AdvanceCard(state, palette, ui, Modifier.weight(1f).fillMaxWidth())
-                CoolantNumberCard(state, palette, ui, Modifier.weight(1f).fillMaxWidth())
-                LoadSegmentedCard(state, palette, ui, Modifier.weight(1f).fillMaxWidth())
-            }
-            CenterStageCard(
+            VerticalPedalSidebar(
                 state = state,
                 palette = palette,
                 ui = ui,
                 modifier = Modifier
-                    .weight(1.32f)
+                    .width(ui.dp(if (ui.isLandscape) 46f else 38f))
                     .fillMaxHeight(),
             )
-            Column(
+            Box(
                 Modifier
-                    .weight(1f)
-                    .fillMaxHeight(),
-                verticalArrangement = Arrangement.spacedBy(gap),
-            ) {
-                LambdaClusterCard(state, palette, ui, Modifier.weight(1.05f).fillMaxWidth())
-                ConsumptionClusterCard(state, palette, ui, onResetAverage, Modifier.weight(1.25f).fillMaxWidth())
-            }
+                    .width(1.5.dp)
+                    .fillMaxHeight()
+                    .background(palette.border),
+            )
+            content(Modifier.weight(1f).fillMaxHeight())
         }
     } else {
-        Column(
-            Modifier.fillMaxSize(),
-            verticalArrangement = Arrangement.spacedBy(gap),
-        ) {
-            CenterStageCard(
-                state = state,
-                palette = palette,
-                ui = ui,
-                modifier = Modifier
-                    .weight(1.35f)
-                    .fillMaxWidth(),
-            )
-            Row(
-                Modifier
-                    .weight(0.95f)
-                    .fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(gap),
-            ) {
-                AdvanceCard(state, palette, ui, Modifier.weight(1f).fillMaxHeight())
-                CoolantNumberCard(state, palette, ui, Modifier.weight(1f).fillMaxHeight())
-            }
-            Row(
-                Modifier
-                    .weight(1f)
-                    .fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(gap),
-            ) {
-                LoadSegmentedCard(state, palette, ui, Modifier.weight(1f).fillMaxHeight())
-                LambdaClusterCard(state, palette, ui, Modifier.weight(1f).fillMaxHeight())
-            }
-            ConsumptionClusterCard(
-                state = state,
-                palette = palette,
-                ui = ui,
-                onResetAverage = onResetAverage,
-                modifier = Modifier
-                    .weight(0.95f)
-                    .fillMaxWidth(),
-            )
-        }
+        content(Modifier.fillMaxSize())
     }
 }
 
 @Composable
-private fun CenterStageCard(
+internal fun VerticalPedalSidebar(
     state: HudState,
     palette: HudPalette,
     ui: UiScale,
     modifier: Modifier,
+) {
+    val tps = state.values[Signal.TPS]
+    val pctText = tps?.let { "${it.roundToInt()}%" } ?: "—"
+    val fraction = ((tps ?: 0.0) / 100.0).toFloat().coerceIn(0f, 1f)
+    val fillColor = when {
+        tps == null -> palette.muted
+        tps >= 85.0 -> palette.red
+        tps >= 55.0 -> Color(0xFFFFD600)
+        else -> palette.green
+    }
+    val trackColor = if (palette.isDayPalette) Color(0xFFC5D0DA) else palette.track
+
+    Column(
+        modifier,
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(ui.dp(4f)),
+    ) {
+        HudText(
+            text = pctText,
+            color = if (tps == null) palette.muted else palette.ink,
+            fontFamily = FontFamily.SansSerif,
+            fontWeight = FontWeight.Black,
+            fontSize = ui.sp(if (ui.isLandscape) 13f else 11.5f),
+            maxLines = 1,
+            softWrap = false,
+            style = tabularTextStyle(),
+        )
+        Canvas(
+            Modifier
+                .weight(1f)
+                .width(ui.dp(if (ui.isLandscape) 16f else 13f))
+                .padding(vertical = ui.dp(2f)),
+        ) {
+            if (size.width <= 0f || size.height <= 0f) return@Canvas
+            val radius = CornerRadius(size.width * 0.28f, size.width * 0.28f)
+            drawRoundRect(
+                color = trackColor,
+                topLeft = Offset.Zero,
+                size = size,
+                cornerRadius = radius,
+            )
+            val fillHeight = size.height * fraction
+            if (fillHeight > 0.5f) {
+                drawRoundRect(
+                    color = fillColor,
+                    topLeft = Offset(0f, size.height - fillHeight),
+                    size = Size(size.width, fillHeight),
+                    cornerRadius = radius,
+                )
+            }
+        }
+        HudText(
+            text = "PEDAL",
+            color = palette.muted,
+            fontFamily = FontFamily.Monospace,
+            fontWeight = FontWeight.Bold,
+            fontSize = ui.sp(8.2f),
+            letterSpacing = ui.sp(0.5f),
+            maxLines = 1,
+        )
+    }
+}
+
+@Composable
+internal fun CenterStageCard(
+    state: HudState,
+    palette: HudPalette,
+    ui: UiScale,
+    modifier: Modifier,
+    showMapInsteadOfRpm: Boolean = false,
 ) {
     val speed = state.values[Signal.Speed]
     val rpm = state.values[Signal.RPM]
@@ -722,6 +886,14 @@ private fun CenterStageCard(
         rpm == null -> palette.muted
         rpm >= state.shiftLightRpm -> palette.red
         rpm < 400.0 -> palette.blue
+        else -> palette.green
+    }
+    val mapKpa = state.values[Signal.MAP]
+    val mapFraction = (((mapKpa ?: 15.0) - 15.0) / 90.0).toFloat().coerceIn(0f, 1f)
+    val mapColor = when {
+        mapKpa == null -> palette.muted
+        mapKpa >= 92.0 -> palette.red
+        mapKpa >= 72.0 -> if (palette.isDayPalette) Color(0xFFB45309) else Color(0xFFFFD600)
         else -> palette.green
     }
 
@@ -765,41 +937,131 @@ private fun CenterStageCard(
                     .background(palette.border),
             )
 
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                HudText(
-                    text = "ROTAÇÃO DO MOTOR",
-                    color = palette.muted,
-                    fontFamily = FontFamily.SansSerif,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = ui.sp(9.5f),
-                    letterSpacing = ui.sp(1.1f),
-                    maxLines = 1,
-                )
-                Row(
-                    verticalAlignment = Alignment.Bottom,
-                    horizontalArrangement = Arrangement.spacedBy(ui.dp(5f)),
+            if (showMapInsteadOfRpm) {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(ui.dp(4f)),
                 ) {
-                    val rpmText = rpm?.let { String.format(Portuguese, "%,d", it.roundToInt()) } ?: "—"
                     HudText(
-                        text = rpmText,
-                        color = rpmColor,
-                        fontFamily = FontFamily.SansSerif,
-                        fontWeight = FontWeight.Black,
-                        fontSize = ui.sp(if (ui.isLandscape) 38f else 34f),
-                        lineHeight = ui.sp(if (ui.isLandscape) 40f else 36f),
-                        maxLines = 1,
-                        softWrap = false,
-                        style = tabularTextStyle(),
-                    )
-                    HudText(
-                        text = "RPM",
+                        text = "MAP · COLETOR",
                         color = palette.muted,
-                        fontFamily = FontFamily.Monospace,
-                        fontWeight = FontWeight.SemiBold,
-                        fontSize = ui.sp(11f),
-                        modifier = Modifier.padding(bottom = ui.dp(4f)),
+                        fontFamily = FontFamily.SansSerif,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = ui.sp(9.5f),
+                        letterSpacing = ui.sp(1.1f),
                         maxLines = 1,
                     )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(ui.dp(10f)),
+                    ) {
+                        val trackColor = if (palette.isDayPalette) Color(0xFFC5D0DA) else palette.track
+                        Canvas(
+                            Modifier
+                                .width(ui.dp(12f))
+                                .height(ui.dp(if (ui.isLandscape) 38f else 32f)),
+                        ) {
+                            if (size.width <= 0f || size.height <= 0f) return@Canvas
+                            val radius = CornerRadius(size.width * 0.3f, size.width * 0.3f)
+                            drawRoundRect(
+                                color = trackColor,
+                                topLeft = Offset.Zero,
+                                size = size,
+                                cornerRadius = radius,
+                            )
+                            val fillHeight = size.height * mapFraction
+                            if (fillHeight > 0.5f) {
+                                drawRoundRect(
+                                    color = mapColor,
+                                    topLeft = Offset(0f, size.height - fillHeight),
+                                    size = Size(size.width, fillHeight),
+                                    cornerRadius = radius,
+                                )
+                            }
+                        }
+                        Row(
+                            verticalAlignment = Alignment.Bottom,
+                            horizontalArrangement = Arrangement.spacedBy(ui.dp(5f)),
+                        ) {
+                            HudText(
+                                text = formatNumber(mapKpa, 0),
+                                color = mapColor,
+                                fontFamily = FontFamily.SansSerif,
+                                fontWeight = FontWeight.Black,
+                                fontSize = ui.sp(if (ui.isLandscape) 36f else 32f),
+                                lineHeight = ui.sp(if (ui.isLandscape) 38f else 34f),
+                                maxLines = 1,
+                                softWrap = false,
+                                style = tabularTextStyle(),
+                            )
+                            HudText(
+                                text = "kPa",
+                                color = palette.muted,
+                                fontFamily = FontFamily.Monospace,
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = ui.sp(11f),
+                                modifier = Modifier.padding(bottom = ui.dp(4f)),
+                                maxLines = 1,
+                            )
+                        }
+                    }
+                    val shiftChipShape = RoundedCornerShape(ui.dp(5f))
+                    Box(
+                        Modifier
+                            .clip(shiftChipShape)
+                            .background(palette.cardAlt)
+                            .border(1.dp, palette.border, shiftChipShape)
+                            .padding(horizontal = ui.dp(7f), vertical = ui.dp(2f)),
+                    ) {
+                        HudText(
+                            text = String.format(Portuguese, "SHIFT · %,d RPM", state.shiftLightRpm),
+                            color = palette.muted,
+                            fontFamily = FontFamily.Monospace,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = ui.sp(8.2f),
+                            maxLines = 1,
+                            softWrap = false,
+                            style = tabularTextStyle(),
+                        )
+                    }
+                }
+            } else {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    HudText(
+                        text = "ROTAÇÃO DO MOTOR",
+                        color = palette.muted,
+                        fontFamily = FontFamily.SansSerif,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = ui.sp(9.5f),
+                        letterSpacing = ui.sp(1.1f),
+                        maxLines = 1,
+                    )
+                    Row(
+                        verticalAlignment = Alignment.Bottom,
+                        horizontalArrangement = Arrangement.spacedBy(ui.dp(5f)),
+                    ) {
+                        val rpmText = rpm?.let { String.format(Portuguese, "%,d", it.roundToInt()) } ?: "—"
+                        HudText(
+                            text = rpmText,
+                            color = rpmColor,
+                            fontFamily = FontFamily.SansSerif,
+                            fontWeight = FontWeight.Black,
+                            fontSize = ui.sp(if (ui.isLandscape) 38f else 34f),
+                            lineHeight = ui.sp(if (ui.isLandscape) 40f else 36f),
+                            maxLines = 1,
+                            softWrap = false,
+                            style = tabularTextStyle(),
+                        )
+                        HudText(
+                            text = "RPM",
+                            color = palette.muted,
+                            fontFamily = FontFamily.Monospace,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = ui.sp(11f),
+                            modifier = Modifier.padding(bottom = ui.dp(4f)),
+                            maxLines = 1,
+                        )
+                    }
                 }
             }
         }
@@ -807,7 +1069,7 @@ private fun CenterStageCard(
 }
 
 @Composable
-private fun AdvanceCard(
+internal fun AdvanceCard(
     state: HudState,
     palette: HudPalette,
     ui: UiScale,
@@ -840,7 +1102,7 @@ private fun AdvanceCard(
 }
 
 @Composable
-private fun CoolantNumberCard(
+internal fun CoolantNumberCard(
     state: HudState,
     palette: HudPalette,
     ui: UiScale,
@@ -848,6 +1110,7 @@ private fun CoolantNumberCard(
 ) {
     // Strictly number only (no bar), semantic color: Blue cold, Green normal, Red overheat.
     val coolant = state.values[Signal.Coolant]
+    val ambientTemp = state.values[Signal.AmbientTemp]
     val color = coolantSemanticColor(coolant, palette)
     val tag = when {
         coolant == null -> "SEM LEITURA"
@@ -855,9 +1118,46 @@ private fun CoolantNumberCard(
         coolant > 103.0 -> "ALERTA TÉRMICO"
         else -> "TEMPERATURA OK"
     }
+    val extText = ambientTemp?.let { "EXT: ${it.roundToInt()}°C" } ?: "EXT: —"
+    val extShape = RoundedCornerShape(ui.dp(4f))
 
     HudCard(palette, ui, modifier) {
-        CardHeader("ARREFECIMENTO", "0x05", palette, ui)
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            HudText(
+                text = "ARREFECIMENTO",
+                color = palette.muted,
+                fontFamily = FontFamily.SansSerif,
+                fontWeight = FontWeight.Bold,
+                fontSize = ui.sp(9.6f),
+                letterSpacing = ui.sp(0.8f),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            Spacer(Modifier.width(ui.dp(4f)))
+            Box(
+                Modifier
+                    .clip(extShape)
+                    .background(palette.cardAlt)
+                    .border(1.dp, palette.border, extShape)
+                    .padding(horizontal = ui.dp(5f), vertical = ui.dp(1.5f)),
+            ) {
+                HudText(
+                    text = extText,
+                    color = if (ambientTemp == null) palette.muted else palette.ink,
+                    fontFamily = FontFamily.Monospace,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = ui.sp(8.2f),
+                    maxLines = 1,
+                    softWrap = false,
+                    style = tabularTextStyle(),
+                )
+            }
+        }
         MetricValueRow(
             valueText = formatNumber(coolant, 0),
             unit = "°C",
@@ -878,7 +1178,7 @@ private fun CoolantNumberCard(
 }
 
 @Composable
-private fun LoadSegmentedCard(
+internal fun LoadSegmentedCard(
     state: HudState,
     palette: HudPalette,
     ui: UiScale,
@@ -908,7 +1208,7 @@ private fun LoadSegmentedCard(
 }
 
 @Composable
-private fun LambdaClusterCard(
+internal fun LambdaClusterCard(
     state: HudState,
     palette: HudPalette,
     ui: UiScale,
@@ -974,7 +1274,7 @@ private fun LambdaClusterCard(
 }
 
 @Composable
-private fun ConsumptionClusterCard(
+internal fun ConsumptionClusterCard(
     state: HudState,
     palette: HudPalette,
     ui: UiScale,
@@ -1064,7 +1364,7 @@ private fun ConsumptionClusterCard(
 // ============================================================================
 
 @Composable
-private fun MecanicaScreen(
+internal fun MecanicaScreen(
     state: HudState,
     palette: HudPalette,
     ui: UiScale,
@@ -1129,7 +1429,7 @@ private fun MecanicaScreen(
 }
 
 @Composable
-private fun FuelTrimCard(
+internal fun FuelTrimCard(
     title: String,
     pidHex: String,
     trim: Double?,
@@ -1164,7 +1464,7 @@ private fun FuelTrimCard(
 }
 
 @Composable
-private fun TpsWedgeCard(
+internal fun TpsWedgeCard(
     tps: Double?,
     palette: HudPalette,
     ui: UiScale,
@@ -1196,7 +1496,7 @@ private fun TpsWedgeCard(
 }
 
 @Composable
-private fun O2SensorCard(
+internal fun O2SensorCard(
     title: String,
     pidHex: String,
     volts: Double?,
@@ -1232,7 +1532,7 @@ private fun O2SensorCard(
 }
 
 @Composable
-private fun EthanolSplitCard(
+internal fun EthanolSplitCard(
     ethanolPct: Double?,
     palette: HudPalette,
     ui: UiScale,
@@ -1266,7 +1566,7 @@ private fun EthanolSplitCard(
 }
 
 @Composable
-private fun BarometricAtmCard(
+internal fun BarometricAtmCard(
     state: HudState,
     palette: HudPalette,
     ui: UiScale,
@@ -1316,7 +1616,7 @@ private data class SensorTileSpec(
 )
 
 @Composable
-private fun SensoresScreen(
+internal fun SensoresScreen(
     state: HudState,
     palette: HudPalette,
     ui: UiScale,
@@ -1420,14 +1720,17 @@ private fun SensoresScreen(
 
     val gap = ui.dp(6f)
     Column(
-        Modifier.fillMaxSize(),
+        Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(bottom = ui.dp(6f)),
         verticalArrangement = Arrangement.spacedBy(gap),
     ) {
         for (rowIndex in 0 until 4) {
             Row(
                 Modifier
-                    .weight(1f)
-                    .fillMaxWidth(),
+                    .fillMaxWidth()
+                    .height(IntrinsicSize.Max),
                 horizontalArrangement = Arrangement.spacedBy(gap),
             ) {
                 for (colIndex in 0 until 4) {
@@ -1438,7 +1741,8 @@ private fun SensoresScreen(
                         ui = ui,
                         modifier = Modifier
                             .weight(1f)
-                            .fillMaxHeight(),
+                            .fillMaxHeight()
+                            .defaultMinSize(minHeight = ui.dp(if (ui.isLandscape) 64f else 56f)),
                     )
                 }
             }
@@ -1526,15 +1830,17 @@ private fun SensorGridCell(
 // ============================================================================
 
 @Composable
-private fun ConfigScreen(
+internal fun ConfigScreen(
     state: HudState,
     palette: HudPalette,
     ui: UiScale,
     onConnect: () -> Unit,
+    onExit: () -> Unit,
     onDisconnect: () -> Unit,
     onSimulate: () -> Unit,
     onSelectBackground: (String) -> Boolean,
     onSetStrongBorders: (Boolean) -> Unit,
+    onSetVerticalRpmLayout: (Boolean) -> Unit,
     onAdjustShiftRpm: (Int) -> Unit,
     onResetThemeDefaults: () -> Unit,
 ) {
@@ -1586,6 +1892,7 @@ private fun ConfigScreen(
                     onDisconnect = onDisconnect,
                     onSimulate = onSimulate,
                     onSetStrongBorders = onSetStrongBorders,
+                    onSetVerticalRpmLayout = onSetVerticalRpmLayout,
                     onAdjustShiftRpm = onAdjustShiftRpm,
                     onResetThemeDefaults = onResetThemeDefaults,
                     modifier = Modifier.weight(1f),
@@ -1619,6 +1926,7 @@ private fun ConfigScreen(
                 onDisconnect = onDisconnect,
                 onSimulate = onSimulate,
                 onSetStrongBorders = onSetStrongBorders,
+                onSetVerticalRpmLayout = onSetVerticalRpmLayout,
                 onAdjustShiftRpm = onAdjustShiftRpm,
                 onResetThemeDefaults = onResetThemeDefaults,
                 modifier = Modifier.fillMaxWidth(),
@@ -1631,6 +1939,29 @@ private fun ConfigScreen(
             ui = ui,
             modifier = Modifier.fillMaxWidth(),
         )
+
+        val exitShape = RoundedCornerShape(ui.dp(10f))
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(exitShape)
+                .background(palette.red.copy(alpha = 0.14f))
+                .border(1.2.dp, palette.red, exitShape)
+                .clickable(onClick = onExit)
+                .padding(horizontal = ui.dp(12f), vertical = ui.dp(11f)),
+            contentAlignment = Alignment.Center,
+        ) {
+            HudText(
+                text = "ENCERRAR APLICATIVO",
+                color = palette.red,
+                fontFamily = FontFamily.Monospace,
+                fontWeight = FontWeight.Bold,
+                fontSize = ui.sp(11f),
+                letterSpacing = ui.sp(0.8f),
+                textAlign = TextAlign.Center,
+                maxLines = 1,
+            )
+        }
     }
 }
 
@@ -1795,6 +2126,7 @@ private fun PreviewAndControlsPanel(
     onDisconnect: () -> Unit,
     onSimulate: () -> Unit,
     onSetStrongBorders: (Boolean) -> Unit,
+    onSetVerticalRpmLayout: (Boolean) -> Unit,
     onAdjustShiftRpm: (Int) -> Unit,
     onResetThemeDefaults: () -> Unit,
     modifier: Modifier,
@@ -1918,6 +2250,40 @@ private fun PreviewAndControlsPanel(
                     ui = ui,
                     selected = state.strongBorders,
                     onClick = { onSetStrongBorders(true) },
+                )
+            }
+        }
+
+        // RPM Layout Toggle (HORIZONTAL / VERTICAL)
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            HudText(
+                text = "RPM",
+                color = palette.muted,
+                fontFamily = FontFamily.SansSerif,
+                fontWeight = FontWeight.Bold,
+                fontSize = ui.sp(9.5f),
+                maxLines = 1,
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(ui.dp(5f))) {
+                ActionChip(
+                    label = "HORIZONTAL",
+                    accent = if (!state.verticalRpmLayout) palette.green else palette.muted,
+                    palette = palette,
+                    ui = ui,
+                    selected = !state.verticalRpmLayout,
+                    onClick = { onSetVerticalRpmLayout(false) },
+                )
+                ActionChip(
+                    label = "VERTICAL",
+                    accent = if (state.verticalRpmLayout) palette.green else palette.muted,
+                    palette = palette,
+                    ui = ui,
+                    selected = state.verticalRpmLayout,
+                    onClick = { onSetVerticalRpmLayout(true) },
                 )
             }
         }
@@ -2690,7 +3056,7 @@ private fun SplitFuelBar(
 }
 
 @Composable
-private fun tabularTextStyle(): TextStyle =
+internal fun tabularTextStyle(): TextStyle =
     LocalTextStyle.current.copy(fontFeatureSettings = "tnum")
 
 private fun valueOrMuted(value: Double?, active: Color, palette: HudPalette): Color =
@@ -2725,7 +3091,7 @@ private fun formatNumber(value: Double?, decimals: Int = 1, signed: Boolean = fa
 
 /** Card text is always a single line: never wraps; truncates with an ellipsis instead. */
 @Composable
-private fun HudText(
+internal fun HudText(
     text: String,
     modifier: Modifier = Modifier,
     color: Color = Color.Unspecified,

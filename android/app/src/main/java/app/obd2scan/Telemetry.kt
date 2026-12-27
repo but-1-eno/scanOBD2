@@ -49,6 +49,7 @@ internal enum class Signal(
     LambdaTarget(0x44, 2, 950, "lambda", "LAMBDA_TARGET"),
     Coolant(0x05, 1, 2400, "C", "COOLANT"),
     Intake(0x0F, 1, 2400, "C", "INTAKE"),
+    AmbientTemp(0x46, 1, 4000, "C", "AMBIENT_TEMP"),
     Trim(0x07, 1, 1800, "%", "LTFT"),
     Stft(0x06, 1, 450, "%", "STFT"),
     MAP(0x0B, 1, 400, "kPa", "MAP"),
@@ -73,7 +74,7 @@ internal enum class Signal(
             Advance -> a / 2.0 - 64.0
             Load, TPS, FuelLevel, Ethanol -> a * 100.0 / 255.0
             LambdaVoltage, LambdaCurrent, LambdaTarget -> ab / 32768.0
-            Coolant, Intake -> a - 40.0
+            Coolant, Intake, AmbientTemp -> a - 40.0
             Trim, Stft -> (a - 128) * 100.0 / 128.0
             O2PreCat, O2PostCat -> a / 200.0
             ModuleVoltage -> ab / 1000.0
@@ -168,6 +169,7 @@ internal data class HudState(
     val shiftLightRpm: Int = DEFAULT_SHIFT_LIGHT_RPM,
     val backgroundHex: String = ThemePreset.Carbon.hex,
     val strongBorders: Boolean = false,
+    val verticalRpmLayout: Boolean = false,
     val splashProgress: Float = 0f,
     val splashFallback: Boolean = false,
     val splashStatus: String = "Iniciando telemetria OBD2...",
@@ -268,6 +270,7 @@ internal val SIMULATED_SIGNALS: List<Signal> = listOf(
     Signal.Trim,
     Signal.Coolant,
     Signal.Intake,
+    Signal.AmbientTemp,
     Signal.Barometric,
     Signal.ModuleVoltage,
     Signal.FuelLevel,
@@ -292,6 +295,7 @@ internal fun simulatedReadings(elapsedMs: Long): Map<Signal, Double> {
         Signal.Trim to -3.90625,
         Signal.Coolant to (90 + 3 * sin(t / 15.0)),
         Signal.Intake to (33 + 3 * sin(t / 16.0)),
+        Signal.AmbientTemp to (26.0 + 1.0 * sin(t / 20.0)),
         Signal.Barometric to 93.0,
         Signal.ModuleVoltage to (13.96 + 0.16 * sin(t / 9.0)),
         Signal.FuelLevel to 76.0,

@@ -140,4 +140,15 @@ class TelemetryTest {
         assertFalse(HudState(mode = HudState.Mode.Connected, isRecording = false).isActivelyRecording)
         assertTrue(HudState(mode = HudState.Mode.Connected, isRecording = true).isActivelyRecording)
     }
+
+    @Test
+    fun decodesAmbientAirTemperaturePid46() {
+        assertEquals(0x46, Signal.AmbientTemp.pid)
+        assertEquals(1, Signal.AmbientTemp.bytes)
+        assertEquals(4000L, Signal.AmbientTemp.periodMs)
+        assertEquals(26.0, Signal.AmbientTemp.decode(byteArrayOf(0x42)) ?: 0.0, 0.001)
+        assertEquals(0.0, Signal.AmbientTemp.decode(byteArrayOf(0x28)) ?: 0.0, 0.001)
+        assertEquals(-40.0, Signal.AmbientTemp.decode(byteArrayOf(0x00)) ?: 0.0, 0.001)
+        assertNull(Signal.AmbientTemp.decode(byteArrayOf(0x42, 0x00)))
+    }
 }

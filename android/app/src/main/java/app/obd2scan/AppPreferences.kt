@@ -146,6 +146,10 @@ internal class AppPreferences(context: Context) {
         get() = prefs.getBoolean(KEY_STRONG_BORDERS, false)
         set(value) = prefs.edit().putBoolean(KEY_STRONG_BORDERS, value).apply()
 
+    var verticalRpmLayout: Boolean
+        get() = prefs.getBoolean(KEY_VERTICAL_RPM, false)
+        set(value) = prefs.edit().putBoolean(KEY_VERTICAL_RPM, value).apply()
+
     var shiftLightRpm: Int
         get() = prefs.getInt(KEY_SHIFT_RPM, DEFAULT_SHIFT_LIGHT_RPM).coerceIn(MIN_SHIFT_RPM, MAX_SHIFT_RPM)
         set(value) = prefs.edit().putInt(KEY_SHIFT_RPM, value.coerceIn(MIN_SHIFT_RPM, MAX_SHIFT_RPM)).apply()
@@ -174,6 +178,7 @@ internal class AppPreferences(context: Context) {
             .putString(KEY_BG_HEX, ThemePreset.Carbon.hex)
             .putBoolean(KEY_STRONG_BORDERS, false)
             .putInt(KEY_SHIFT_RPM, DEFAULT_SHIFT_LIGHT_RPM)
+            .putBoolean(KEY_VERTICAL_RPM, false)
             .apply()
     }
 
@@ -181,6 +186,7 @@ internal class AppPreferences(context: Context) {
         private const val PREFS_NAME = "app_preferences"
         private const val KEY_BG_HEX = "background_hex"
         private const val KEY_STRONG_BORDERS = "strong_borders"
+        private const val KEY_VERTICAL_RPM = "vertical_rpm_layout"
         private const val KEY_SHIFT_RPM = "shift_light_rpm"
         private const val KEY_RECORDING = "recording_enabled"
         private const val KEY_DEVICE_NAME = "device_name"

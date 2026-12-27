@@ -229,9 +229,7 @@ internal class TelemetryRecorder(
         data object Flush : RecordEvent
     }
 
-    init {
-        scope.launch { processQueue() }
-    }
+    private val loop = scope.launch { processQueue() }
 
     fun startSession(
         id: String,
@@ -290,6 +288,12 @@ internal class TelemetryRecorder(
 
     fun close() {
         queue.close()
+    }
+
+    /** Closes the queue, drains pending events (flush + WAL checkpoint) and waits for the writer loop. */
+    suspend fun closeAndJoin(timeoutMs: Long) {
+        queue.close()
+        withTimeoutOrNull(timeoutMs) { loop.join() }
     }
 
     private suspend fun processQueue() {
@@ -410,6 +414,9 @@ internal class TelemetryRecorder(
             }
         } finally {
             flushAll(pidBatch, gpsBatch, snapshots)
+            runCatching {
+                helper.writableDatabase.rawQuery("PRAGMA wal_checkpoint(TRUNCATE)", null).use { it.moveToFirst() }
+            }
             runCatching { helper.close() }
             scope.cancel()
         }

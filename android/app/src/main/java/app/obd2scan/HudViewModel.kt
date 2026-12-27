@@ -30,6 +30,8 @@ internal class HudViewModel(application: Application) : AndroidViewModel(applica
 
     fun setStrongBorders(strong: Boolean) = engine.setStrongBorders(strong)
 
+    fun setVerticalRpmLayout(vertical: Boolean) = engine.setVerticalRpmLayout(vertical)
+
     fun adjustShiftLightRpm(delta: Int) = engine.adjustShiftLightRpm(delta)
 
     fun resetThemeDefaults() = engine.resetThemeDefaults()

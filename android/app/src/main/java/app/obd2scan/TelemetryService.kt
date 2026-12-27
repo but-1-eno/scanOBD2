@@ -1,4 +1,4 @@
-package app.obd2scan
+﻿package app.obd2scan
 
 import android.Manifest
 import android.annotation.SuppressLint
@@ -29,6 +29,7 @@ import java.util.UUID
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -63,6 +64,7 @@ internal class TelemetryEngine private constructor(context: Context) {
             shiftLightRpm = preferences.shiftLightRpm,
             backgroundHex = preferences.backgroundHex,
             strongBorders = preferences.strongBorders,
+            verticalRpmLayout = preferences.verticalRpmLayout,
             splashProgress = 0f,
             splashFallback = false,
             splashStatus = "Iniciando telemetria OBD2...",
@@ -377,6 +379,33 @@ internal class TelemetryEngine private constructor(context: Context) {
         TelemetryService.stopService(appContext)
     }
 
+    private var shuttingDown = false
+
+    /**
+     * Full teardown: stops worker/Bluetooth/GPS, ends the SQLite session, drains the recorder
+     * (flush + WAL checkpoint + close), and drops the singleton so no state survives. [onComplete]
+     * runs on the main thread once everything is released.
+     */
+    fun shutdown(onComplete: () -> Unit) {
+        if (shuttingDown) return
+        shuttingDown = true
+        runCatching { worker?.cancel() }
+        worker = null
+        closeRecordingSession()
+        stopGpsUpdates()
+        val session = bluetooth
+        bluetooth = null
+        CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+            runCatching { session?.close() }
+            runCatching { recorder.closeAndJoin(3000L) }
+            withContext(Dispatchers.Main) {
+                synchronized(TelemetryEngine) { instance = null }
+                runCatching { scope.coroutineContext[Job]?.cancel() }
+                onComplete()
+            }
+        }
+    }
+
     fun onPermissionsUpdated() {
         if (isSessionRunning()) {
             startGpsIfPermitted()
@@ -430,6 +459,11 @@ internal class TelemetryEngine private constructor(context: Context) {
         mutableState.update { it.copy(strongBorders = strong) }
     }
 
+    fun setVerticalRpmLayout(vertical: Boolean) {
+        preferences.verticalRpmLayout = vertical
+        mutableState.update { it.copy(verticalRpmLayout = vertical) }
+    }
+
     fun adjustShiftLightRpm(delta: Int) {
         val next = (mutableState.value.shiftLightRpm + delta)
             .coerceIn(AppPreferences.MIN_SHIFT_RPM, AppPreferences.MAX_SHIFT_RPM)
@@ -444,6 +478,7 @@ internal class TelemetryEngine private constructor(context: Context) {
                 backgroundHex = ThemePreset.Carbon.hex,
                 strongBorders = false,
                 shiftLightRpm = DEFAULT_SHIFT_LIGHT_RPM,
+                verticalRpmLayout = false,
             )
         }
     }
@@ -659,6 +694,8 @@ internal class TelemetryEngine private constructor(context: Context) {
         @Volatile
         private var instance: TelemetryEngine? = null
 
+        fun peek(): TelemetryEngine? = instance
+
         fun get(context: Context): TelemetryEngine =
             instance ?: synchronized(this) {
                 instance ?: TelemetryEngine(context.applicationContext).also { instance = it }
@@ -692,9 +729,8 @@ internal class TelemetryService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val engine = TelemetryEngine.get(this)
         if (intent?.action == ACTION_STOP) {
-            engine.disconnect()
             stopForegroundCompat()
-            stopSelf()
+            AppExit.request(this)
             return START_NOT_STICKY
         }
 

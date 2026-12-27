@@ -8,18 +8,22 @@
 
 - **Modo Full Screen Imersivo e Orientação Fixa Horizontal:**
   - `MainActivity` opera com orientação bloqueada em paisagem bidirecional (`android:screenOrientation="sensorLandscape"`).
-  - Tela cheia imersiva via `WindowInsetsControllerCompat` (`BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE`), ocultando *status bar* e *navigation bar* do Android para experiência limpa de painel automotivo.
+  - O manifesto também declara `android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|uiMode"`, evitando recriar a Activity em giros de 180° ou mudanças de configuração.
+  - Tela cheia imersiva em `MainActivity.onCreate()`: `enableEdgeToEdge()` + `WindowCompat.setDecorFitsSystemWindows(window, false)` + (API 28+) `layoutInDisplayCutoutMode = LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES` (desenha sob o notch) + `hideSystemBars()`.
+  - `hideSystemBars()` usa `WindowInsetsControllerCompat` com `BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE` e `hide(WindowInsetsCompat.Type.systemBars())`; é chamado em `onCreate()` e a cada `onWindowFocusChanged(hasFocus = true)` (barras reaparecem só por gesto de borda e voltam a se ocultar).
 - **Ícone do app no launcher:**
   - Adaptive Icon em `res/mipmap-anydpi-v26/ic_launcher.xml` e `ic_launcher_round.xml` com fundo preto `#000000` (`@color/ic_launcher_background`), foreground `@drawable/ic_launcher_foreground` (`ic_obd2_gauge` branco `#FFFFFF`) e camada `monochrome` para ícones temáticos do Android 13+, além de fallback legado em `res/mipmap-anydpi/` + `drawable/ic_launcher_legacy.xml` para Android 6.0–7.1 (API 23–25).
 - **Navegação principal:** `HorizontalPager` (deslizar da direita para a esquerda na horizontal).
   - **Sem botões/abas de navegação** na interface.
-  - Faixa de status (entre a barra de RPM e os cards) exibe: **LED de status puro** + **nome da tela atual** + indicador **`● GRAVANDO`** (sempre que estiver gravando em conexão real `Mode.Connected`) à esquerda, e **indicador de paginação discreto** (`▬ ◦ ◦ ◦`) à direita.
+  - Faixa de status (entre a barra de RPM e os cards) exibe: **LED de status puro** + **nome da tela atual** (+ badge `GPS` com fixação) à esquerda, e **indicador de paginação discreto** (`▬ ◦ ◦ ◦`) à direita.
+  - **Indicador `● GRAVANDO`** (`RecordingIndicator`, texto vermelho `#FF2A2A`, centralizado): linha própria **entre a barra de RPM e a `StatusStrip`/cards**, exibida somente quando `HudState.isActivelyRecording` (`isRecording && mode == Connected`).
 - **LED de status de conexão (sem cápsula de texto):**
   - **Ao vivo (Bluetooth conectado na ECU):** LED **verde puro `#00E600`** com halo sutil (bem distinto do verde-água `#22E58B` usado nas métricas normais).
   - **Dados simulados / desconectado:** LED **cinza `#6B7785`**.
 - **Botão `REC` (canto superior direito, ao lado da barra de RPM):**
   - Quadrado elegante (`#1B0B0B`, borda vermelha `#FF2A2A`) com **bolinha vermelha (`#FF2A2A`)** acima e texto **`REC`** abaixo.
   - Controla/indica a permissão de gravação dos dados reais de PID + GPS no SQLite local (em modo de simulação, **nenhum dado** é gravado no banco).
+  - Em `Mode.Simulation` o botão fica com `alpha = 0.35` e **não clicável** (`enabled = mode != Simulation`); o estado ativo exibido usa `isActivelyRecording`.
 
 ### Boards de Referência no Penpot
 1. **`09 · Splash · 3s`** — Tela de abertura e auto-conexão OBD2:
@@ -50,9 +54,9 @@
 
 ## 2. Requisito Obrigatório de Layout: Landscape Imersivo, Sem Quebra de Texto e Sem Scroll nas Telas de Direção
 
-- **Full screen imersivo em `sensorLandscape`:** barras do sistema ocultadas (`WindowInsetsControllerCompat` + `BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE`) e orientação horizontal fixa compatível com ambos os lados do suporte veicular.
+- **Full screen imersivo em `sensorLandscape`:** barras do sistema ocultadas (`enableEdgeToEdge` + `setDecorFitsSystemWindows(false)` + cutout `shortEdges` em API 28+ + `hideSystemBars()` com `BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE`) e orientação horizontal fixa compatível com ambos os lados do suporte veicular.
 - **Zero scroll vertical** nas telas de telemetria (`DIREÇÃO`, `MECÂNICA`, `SENSORES`).
-- **Proibição de quebra de linha nos cards:** todos os títulos, valores, unidades e legendas dentro dos cards utilizam `maxLines = 1`, `softWrap = false` e `overflow = TextOverflow.Ellipsis`, combinados com escalonamento tipográfico proporcional ao viewport horizontal (`BoxWithConstraints`).
+- **Proibição de quebra de linha nos cards:** todos os textos passam pelo wrapper `HudText` (em `Hud.kt`), que força internamente `maxLines = 1`, `softWrap = false` e `overflow = Ellipsis` (`Visible` é convertido em `Ellipsis`; os parâmetros `softWrap`/`maxLines` são ignorados), combinados com escalonamento tipográfico proporcional ao viewport horizontal (`BoxWithConstraints`).
 - **`CONFIG` pode ter scroll vertical** (`verticalScroll`) para acomodar com folga os controles de tema, Shift Light e o painel técnico de **Diagnóstico do Adaptador OBD2 & Limites da ECU**.
 - Em `CONFIG`, exibir:
   - **Adaptador OBD2:** nome, MAC salvo, versão ELM327 (`ATI`), protocolo (`ATDPN`), ECU (`7E8`) e quantidade de PIDs suportados.
@@ -88,7 +92,8 @@
 ### Requisito de Negócio
 - **Gravar exclusivamente conexões reais (`Mode.Connected`)**: todas as leituras de PID e GPS por timestamp são persistidas em um banco **SQLite** local no armazenamento interno privado do app quando conectado a um adaptador OBD2 real com `REC` ativo.
 - **Modo de simulação NÃO grava no SQLite**: sessões em `Mode.Simulation` servem apenas para inspeção visual do painel e jamais criam registros em `telemetry_sessions`, `pid_samples`, `gps_samples` ou `telemetry_1hz`, mantendo a base 100% íntegra apenas com telemetria real do veículo.
-- Sempre que a gravação real estiver ativa (`Mode.Connected && isRecording`), a faixa de status entre a barra de RPM e os cards exibe explicitamente o indicador **`● GRAVANDO`**.
+- - Regra única: `HudState.isActivelyRecording = isRecording && mode == Mode.Connected`. `TelemetryService` (`TelemetryEngine`) **não abre sessão** em simulação (`simulate()` chama `closeRecordingSession()`; `openRecordingSession` retorna se `simulated` ou `mode != Connected`) e só envia amostras PID/GPS ao recorder quando `isActivelyRecording`.
+- Sempre que `isActivelyRecording`, o indicador **`● GRAVANDO`** aparece entre a barra de RPM e a `StatusStrip`/cards.
 - Por enquanto a gravação é **apenas local**; futuramente os dados serão enviados a uma instância remota para análise (o schema já nasce preparado para sincronização incremental).
 
 ### Diretório e Boas Práticas Android

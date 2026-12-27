@@ -40,6 +40,7 @@ internal class MainActivity : ComponentActivity() {
     private val model by lazy { ViewModelProvider(this)[HudViewModel::class.java] }
     private var picker by mutableStateOf<AdapterPicker?>(null)
     private var serviceBound = false
+    private var confirmExit by mutableStateOf(false)
     private var requestedStartupPermissions = false
 
     private val serviceConnection = object : ServiceConnection {
@@ -69,6 +70,7 @@ internal class MainActivity : ComponentActivity() {
             }
         }
         hideSystemBars()
+        AppExit.attach(this)
         if (savedInstanceState == null && !requestedStartupPermissions) {
             requestedStartupPermissions = true
             requestTelemetryPermissionsIfNeeded()
@@ -79,6 +81,7 @@ internal class MainActivity : ComponentActivity() {
                 Hud(
                     state = state,
                     onConnect = ::chooseAdapter,
+                    onExit = { confirmExit = true },
                     onDisconnect = model::disconnect,
                     onSimulate = {
                         requestTelemetryPermissionsIfNeeded()
@@ -88,9 +91,24 @@ internal class MainActivity : ComponentActivity() {
                     onToggleRecording = model::toggleRecording,
                     onSelectBackground = model::selectBackground,
                     onSetStrongBorders = model::setStrongBorders,
+                    onSetVerticalRpmLayout = model::setVerticalRpmLayout,
                     onAdjustShiftRpm = model::adjustShiftLightRpm,
                     onResetThemeDefaults = model::resetThemeDefaults,
                 )
+                if (confirmExit) {
+                    AlertDialog(
+                        onDismissRequest = { confirmExit = false },
+                        title = { Text("Sair do aplicativo") },
+                        text = { Text("Deseja sair? A gravação e a conexão OBD2 serão encerradas.") },
+                        confirmButton = {
+                            TextButton(onClick = {
+                                confirmExit = false
+                                AppExit.request(this@MainActivity)
+                            }) { Text("Sair") }
+                        },
+                        dismissButton = { TextButton(onClick = { confirmExit = false }) { Text("Cancelar") } },
+                    )
+                }
                 picker?.let { list ->
                     AlertDialog(
                         onDismissRequest = { picker = null },
