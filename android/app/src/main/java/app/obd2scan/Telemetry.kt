@@ -176,6 +176,9 @@ internal data class HudState(
 ) {
     enum class Mode { Splash, Simulation, Connecting, Connected, Disconnected }
 
+    val isActivelyRecording: Boolean
+        get() = isRecording && mode == Mode.Connected
+
     val isShiftActive: Boolean
         get() = (values[Signal.RPM] ?: 0.0) >= shiftLightRpm
 

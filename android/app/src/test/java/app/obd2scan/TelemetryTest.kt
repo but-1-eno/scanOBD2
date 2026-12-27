@@ -130,4 +130,14 @@ class TelemetryTest {
         assertEquals(8.0, diagState.adapterPeakCeilingHz ?: 0.0, 0.01)
         assertEquals(8.0, diagState.adapterSustainedCeilingHz ?: 0.0, 0.01)
     }
+
+    @Test
+    fun simulationModeNeverCountsAsActivelyRecording() {
+        assertFalse(HudState(mode = HudState.Mode.Simulation, isRecording = true).isActivelyRecording)
+        assertFalse(HudState(mode = HudState.Mode.Splash, isRecording = true).isActivelyRecording)
+        assertFalse(HudState(mode = HudState.Mode.Connecting, isRecording = true).isActivelyRecording)
+        assertFalse(HudState(mode = HudState.Mode.Disconnected, isRecording = true).isActivelyRecording)
+        assertFalse(HudState(mode = HudState.Mode.Connected, isRecording = false).isActivelyRecording)
+        assertTrue(HudState(mode = HudState.Mode.Connected, isRecording = true).isActivelyRecording)
+    }
 }

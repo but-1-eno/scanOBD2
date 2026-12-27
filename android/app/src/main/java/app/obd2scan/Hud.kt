@@ -48,6 +48,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -184,6 +185,9 @@ internal fun Hud(
                     ui = ui,
                     onToggleRecording = onToggleRecording,
                 )
+                if (state.isActivelyRecording) {
+                    RecordingIndicator(ui)
+                }
                 StatusStrip(
                     state = state,
                     currentPage = pagerState.currentPage,
@@ -278,7 +282,7 @@ private fun SplashScreen(
                 )
             }
 
-            Text(
+            HudText(
                 text = state.splashStatus.uppercase(Portuguese),
                 color = Color(0xFF7D8A97),
                 fontFamily = FontFamily.Monospace,
@@ -302,7 +306,7 @@ private fun SplashScreen(
                             .clickable(onClick = onConnect)
                             .padding(horizontal = ui.dp(20f), vertical = ui.dp(10f)),
                     ) {
-                        Text(
+                        HudText(
                             text = "CONECTAR BLUETOOTH",
                             color = Color(0xFFF2F7FA),
                             fontFamily = FontFamily.Monospace,
@@ -311,7 +315,7 @@ private fun SplashScreen(
                             letterSpacing = ui.sp(1.0f),
                         )
                     }
-                    Text(
+                    HudText(
                         text = "Entrar em simulação",
                         color = Color(0xFF8C9AA6),
                         fontFamily = FontFamily.SansSerif,
@@ -376,7 +380,7 @@ private fun TopRpmAndRecBar(
                 ScaleLabel("0", palette.muted, ui)
                 ScaleLabel("2", palette.muted, ui)
                 ScaleLabel("4", palette.muted, ui)
-                Text(
+                HudText(
                     text = shiftLabel,
                     color = if (palette.isDayPalette) Color(0xFFB45309) else palette.shiftYellow,
                     fontFamily = FontFamily.Monospace,
@@ -390,8 +394,9 @@ private fun TopRpmAndRecBar(
         }
 
         RecSquareButton(
-            isRecording = state.isRecording,
-            hasError = state.recordingError,
+            isRecording = state.isActivelyRecording,
+            hasError = state.recordingError && state.mode != HudState.Mode.Simulation,
+            enabled = state.mode != HudState.Mode.Simulation,
             size = barBlockHeight,
             ui = ui,
             onClick = onToggleRecording,
@@ -400,8 +405,22 @@ private fun TopRpmAndRecBar(
 }
 
 @Composable
+private fun RecordingIndicator(ui: UiScale) {
+    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+        HudText(
+            text = "● GRAVANDO",
+            color = Color(0xFFFF2A2A),
+            fontFamily = FontFamily.Monospace,
+            fontWeight = FontWeight.Bold,
+            fontSize = ui.sp(10f),
+            letterSpacing = ui.sp(0.8f),
+        )
+    }
+}
+
+@Composable
 private fun ScaleLabel(text: String, color: Color, ui: UiScale) {
-    Text(
+    HudText(
         text = text,
         color = color,
         fontFamily = FontFamily.Monospace,
@@ -455,6 +474,7 @@ private fun RpmTopBarCanvas(
 private fun RecSquareButton(
     isRecording: Boolean,
     hasError: Boolean,
+    enabled: Boolean,
     size: Dp,
     ui: UiScale,
     onClick: () -> Unit,
@@ -487,7 +507,8 @@ private fun RecSquareButton(
             .clip(shape)
             .background(bg)
             .border(1.2.dp, borderColor, shape)
-            .clickable(onClick = onClick)
+            .alpha(if (enabled) 1f else 0.35f)
+            .clickable(enabled = enabled, onClick = onClick)
             .padding(vertical = ui.dp(5f)),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.SpaceEvenly,
@@ -498,7 +519,7 @@ private fun RecSquareButton(
                 .clip(CircleShape)
                 .background(dotColor),
         )
-        Text(
+        HudText(
             text = if (hasError) "ERR" else "REC",
             color = textColor,
             fontFamily = FontFamily.Monospace,
@@ -550,7 +571,7 @@ private fun StatusStrip(
                         .background(ledColor),
                 )
             }
-            Text(
+            HudText(
                 text = ScreenTitles.getOrElse(currentPage) { "DIREÇÃO" },
                 color = palette.ink,
                 fontFamily = FontFamily.SansSerif,
@@ -560,7 +581,7 @@ private fun StatusStrip(
                 maxLines = 1,
             )
             if (state.hasGpsFix) {
-                Text(
+                HudText(
                     text = "GPS",
                     color = palette.green,
                     fontFamily = FontFamily.Monospace,
@@ -570,7 +591,7 @@ private fun StatusStrip(
                 )
             }
             state.message?.let { msg ->
-                Text(
+                HudText(
                     text = msg,
                     color = palette.red,
                     fontFamily = FontFamily.Monospace,
@@ -715,7 +736,7 @@ private fun CenterStageCard(
                 verticalAlignment = Alignment.Bottom,
                 horizontalArrangement = Arrangement.spacedBy(ui.dp(6f)),
             ) {
-                Text(
+                HudText(
                     text = formatNumber(speed, 0),
                     color = if (speed == null) palette.muted else palette.ink,
                     fontFamily = FontFamily.SansSerif,
@@ -726,7 +747,7 @@ private fun CenterStageCard(
                     softWrap = false,
                     style = tabularTextStyle(),
                 )
-                Text(
+                HudText(
                     text = "km/h",
                     color = palette.muted,
                     fontFamily = FontFamily.Monospace,
@@ -745,7 +766,7 @@ private fun CenterStageCard(
             )
 
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Text(
+                HudText(
                     text = "ROTAÇÃO DO MOTOR",
                     color = palette.muted,
                     fontFamily = FontFamily.SansSerif,
@@ -759,7 +780,7 @@ private fun CenterStageCard(
                     horizontalArrangement = Arrangement.spacedBy(ui.dp(5f)),
                 ) {
                     val rpmText = rpm?.let { String.format(Portuguese, "%,d", it.roundToInt()) } ?: "—"
-                    Text(
+                    HudText(
                         text = rpmText,
                         color = rpmColor,
                         fontFamily = FontFamily.SansSerif,
@@ -770,7 +791,7 @@ private fun CenterStageCard(
                         softWrap = false,
                         style = tabularTextStyle(),
                     )
-                    Text(
+                    HudText(
                         text = "RPM",
                         color = palette.muted,
                         fontFamily = FontFamily.Monospace,
@@ -806,7 +827,7 @@ private fun AdvanceCard(
             palette = palette,
             ui = ui,
         )
-        Text(
+        HudText(
             text = "MÍN $minTxt  MÁX $maxTxt",
             color = palette.muted,
             fontFamily = FontFamily.Monospace,
@@ -845,7 +866,7 @@ private fun CoolantNumberCard(
             palette = palette,
             ui = ui,
         )
-        Text(
+        HudText(
             text = tag,
             color = color,
             fontFamily = FontFamily.Monospace,
@@ -966,7 +987,7 @@ private fun ConsumptionClusterCard(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(
+            HudText(
                 text = "CONSUMO",
                 color = palette.muted,
                 fontFamily = FontFamily.SansSerif,
@@ -984,7 +1005,7 @@ private fun ConsumptionClusterCard(
                     .clickable(enabled = canReset, onClick = onResetAverage)
                     .padding(horizontal = ui.dp(7f), vertical = ui.dp(2.5f)),
             ) {
-                Text(
+                HudText(
                     text = "ZERAR",
                     color = if (canReset) palette.ink else palette.muted.copy(alpha = 0.5f),
                     fontFamily = FontFamily.Monospace,
@@ -1001,7 +1022,7 @@ private fun ConsumptionClusterCard(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Column(Modifier.weight(1f)) {
-                Text(
+                HudText(
                     text = "INSTANTÂNEO",
                     color = palette.muted,
                     fontFamily = FontFamily.Monospace,
@@ -1018,7 +1039,7 @@ private fun ConsumptionClusterCard(
                 )
             }
             Column(Modifier.weight(1f)) {
-                Text(
+                HudText(
                     text = "MÉDIO",
                     color = palette.muted,
                     fontFamily = FontFamily.Monospace,
@@ -1270,7 +1291,7 @@ private fun BarometricAtmCard(
             palette = palette,
             ui = ui,
         )
-        Text(
+        HudText(
             text = subtitle,
             color = palette.muted,
             fontFamily = FontFamily.Monospace,
@@ -1446,7 +1467,7 @@ private fun SensorGridCell(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(
+            HudText(
                 text = spec.title,
                 color = palette.muted,
                 fontFamily = FontFamily.SansSerif,
@@ -1456,7 +1477,7 @@ private fun SensorGridCell(
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),
             )
-            Text(
+            HudText(
                 text = spec.pidLabel,
                 color = palette.muted.copy(alpha = 0.72f),
                 fontFamily = FontFamily.Monospace,
@@ -1476,7 +1497,7 @@ private fun SensorGridCell(
                 !ui.isLandscape -> 16.5f
                 else -> 21f
             }
-            Text(
+            HudText(
                 text = spec.valueText,
                 color = spec.color,
                 fontFamily = FontFamily.SansSerif,
@@ -1488,7 +1509,7 @@ private fun SensorGridCell(
                 overflow = TextOverflow.Clip,
                 style = tabularTextStyle(),
             )
-            Text(
+            HudText(
                 text = spec.unit,
                 color = palette.muted,
                 fontFamily = FontFamily.Monospace,
@@ -1687,7 +1708,7 @@ private fun ThemePresetsAndHexPanel(
                                     .border(1.dp, palette.muted.copy(alpha = 0.45f), CircleShape),
                             )
                             Column(Modifier.weight(1f)) {
-                                Text(
+                                HudText(
                                     text = preset.label,
                                     color = palette.ink,
                                     fontFamily = FontFamily.SansSerif,
@@ -1696,7 +1717,7 @@ private fun ThemePresetsAndHexPanel(
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                 )
-                                Text(
+                                HudText(
                                     text = preset.hex,
                                     color = palette.muted,
                                     fontFamily = FontFamily.Monospace,
@@ -1749,7 +1770,7 @@ private fun ThemePresetsAndHexPanel(
             val ratio = String.format(Locale.US, "%.1f:1", palette.inkContrastRatio)
             val wcagGrade = if (palette.inkContrastRatio >= 7.0) "AAA" else "AA"
             val modeName = if (palette.isDayPalette) "DIA" else "ESCURO"
-            Text(
+            HudText(
                 text = "WCAG $wcagGrade · $ratio · $modeName",
                 color = palette.green,
                 fontFamily = FontFamily.Monospace,
@@ -1792,7 +1813,7 @@ private fun PreviewAndControlsPanel(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Column {
-                Text(
+                HudText(
                     text = "MINI PREVIEW AO VIVO",
                     color = palette.muted,
                     fontFamily = FontFamily.Monospace,
@@ -1803,7 +1824,7 @@ private fun PreviewAndControlsPanel(
                     horizontalArrangement = Arrangement.spacedBy(ui.dp(8f)),
                     verticalAlignment = Alignment.Bottom,
                 ) {
-                    Text(
+                    HudText(
                         text = "${formatNumber(state.values[Signal.Speed] ?: 84.0, 0)} km/h",
                         color = palette.ink,
                         fontFamily = FontFamily.SansSerif,
@@ -1812,7 +1833,7 @@ private fun PreviewAndControlsPanel(
                         maxLines = 1,
                         style = tabularTextStyle(),
                     )
-                    Text(
+                    HudText(
                         text = "${formatNumber(state.values[Signal.Coolant] ?: 90.0, 0)} °C",
                         color = palette.green,
                         fontFamily = FontFamily.SansSerif,
@@ -1837,7 +1858,7 @@ private fun PreviewAndControlsPanel(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(
+            HudText(
                 text = "SHIFT LIGHT",
                 color = palette.muted,
                 fontFamily = FontFamily.SansSerif,
@@ -1852,7 +1873,7 @@ private fun PreviewAndControlsPanel(
                 ActionChip("−100", palette.ink, palette, ui) {
                     onAdjustShiftRpm(-AppPreferences.SHIFT_RPM_STEP)
                 }
-                Text(
+                HudText(
                     text = String.format(Portuguese, "%,d RPM", state.shiftLightRpm),
                     color = if (palette.isDayPalette) Color(0xFFB45309) else palette.shiftYellow,
                     fontFamily = FontFamily.Monospace,
@@ -1873,7 +1894,7 @@ private fun PreviewAndControlsPanel(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(
+            HudText(
                 text = "BORDAS DOS CARDS",
                 color = palette.muted,
                 fontFamily = FontFamily.SansSerif,
@@ -2061,7 +2082,7 @@ private fun ObdAdapterDiagnosticsCard(
                 .padding(horizontal = ui.dp(9f), vertical = ui.dp(7f)),
             verticalArrangement = Arrangement.spacedBy(ui.dp(6f)),
         ) {
-            Text(
+            HudText(
                 text = "LIMITES DO BARRAMENTO · TAXA REAL VS. TETO DO ADAPTADOR VS. ALVO DO PAINEL",
                 color = palette.muted,
                 fontFamily = FontFamily.Monospace,
@@ -2115,13 +2136,13 @@ private fun ObdAdapterDiagnosticsCard(
                 else ->
                     "Conecte o adaptador Bluetooth OBD2 com a ignição ligada para medir taxa real (Hz), latência por PID e teto físico da ECU."
             }
-            Text(
+            HudText(
                 text = noteText,
                 color = if (busSaturated) palette.red else palette.muted,
                 fontFamily = FontFamily.Monospace,
                 fontSize = ui.sp(8.3f),
                 lineHeight = ui.sp(11.5f),
-                maxLines = 2,
+                maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 style = tabularTextStyle(),
             )
@@ -2146,7 +2167,7 @@ private fun DiagnosticMetaCell(
             .padding(horizontal = ui.dp(8f), vertical = ui.dp(5f)),
         verticalArrangement = Arrangement.spacedBy(ui.dp(2f)),
     ) {
-        Text(
+        HudText(
             text = label,
             color = palette.muted,
             fontFamily = FontFamily.Monospace,
@@ -2154,7 +2175,7 @@ private fun DiagnosticMetaCell(
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
-        Text(
+        HudText(
             text = value,
             color = palette.ink,
             fontFamily = FontFamily.Monospace,
@@ -2186,7 +2207,7 @@ private fun DiagnosticKpiTile(
             .padding(horizontal = ui.dp(8f), vertical = ui.dp(6f)),
         verticalArrangement = Arrangement.spacedBy(ui.dp(3f)),
     ) {
-        Text(
+        HudText(
             text = label,
             color = palette.muted,
             fontFamily = FontFamily.Monospace,
@@ -2220,7 +2241,7 @@ private fun RateComparisonRow(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(
+            HudText(
                 text = label,
                 color = palette.ink,
                 fontFamily = FontFamily.SansSerif,
@@ -2230,7 +2251,7 @@ private fun RateComparisonRow(
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),
             )
-            Text(
+            HudText(
                 text = valueLabel,
                 color = barColor,
                 fontFamily = FontFamily.Monospace,
@@ -2280,7 +2301,7 @@ private fun ActionChip(
             .clickable(onClick = onClick)
             .padding(horizontal = ui.dp(8f), vertical = ui.dp(4.5f)),
     ) {
-        Text(
+        HudText(
             text = label,
             color = if (selected) accent else palette.ink,
             fontFamily = FontFamily.Monospace,
@@ -2351,7 +2372,7 @@ private fun ShiftLightOverlay(state: HudState) {
 
             // Giant flashing SHIFT title
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Text(
+                HudText(
                     text = "SHIFT",
                     color = shiftInk.copy(alpha = 0.72f + 0.28f * (1f - flash)),
                     fontFamily = FontFamily.SansSerif,
@@ -2399,7 +2420,7 @@ private fun RowScope.ShiftTelemetryItem(
         Modifier.weight(1f),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Text(
+        HudText(
             text = label,
             color = Color(0xFF9AA8B5),
             fontFamily = FontFamily.Monospace,
@@ -2410,7 +2431,7 @@ private fun RowScope.ShiftTelemetryItem(
             verticalAlignment = Alignment.Bottom,
             horizontalArrangement = Arrangement.spacedBy(ui.dp(4f)),
         ) {
-            Text(
+            HudText(
                 text = value,
                 color = valueColor,
                 fontFamily = FontFamily.SansSerif,
@@ -2420,7 +2441,7 @@ private fun RowScope.ShiftTelemetryItem(
                 softWrap = false,
                 style = tabularTextStyle(),
             )
-            Text(
+            HudText(
                 text = unit,
                 color = Color(0xFF9AA8B5),
                 fontFamily = FontFamily.Monospace,
@@ -2467,7 +2488,7 @@ private fun CardHeader(
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(
+        HudText(
             text = title,
             color = palette.muted,
             fontFamily = FontFamily.SansSerif,
@@ -2479,7 +2500,7 @@ private fun CardHeader(
             modifier = Modifier.weight(1f),
         )
         Spacer(Modifier.width(ui.dp(4f)))
-        Text(
+        HudText(
             text = tag,
             color = palette.muted.copy(alpha = 0.72f),
             fontFamily = FontFamily.Monospace,
@@ -2503,7 +2524,7 @@ private fun MetricValueRow(
         verticalAlignment = Alignment.Bottom,
         horizontalArrangement = Arrangement.spacedBy(ui.dp(4f)),
     ) {
-        Text(
+        HudText(
             text = valueText,
             color = valueColor,
             fontFamily = FontFamily.SansSerif,
@@ -2515,7 +2536,7 @@ private fun MetricValueRow(
             style = tabularTextStyle(),
         )
         if (unit.isNotEmpty()) {
-            Text(
+            HudText(
                 text = unit,
                 color = palette.muted,
                 fontFamily = FontFamily.Monospace,
@@ -2700,4 +2721,38 @@ private fun formatNumber(value: Double?, decimals: Int = 1, signed: Boolean = fa
     if (value == null || value.isNaN() || value.isInfinite()) return "—"
     val prefix = if (signed) "+" else ""
     return String.format(Portuguese, "%$prefix.${decimals}f", value)
+}
+
+/** Card text is always a single line: never wraps; truncates with an ellipsis instead. */
+@Composable
+private fun HudText(
+    text: String,
+    modifier: Modifier = Modifier,
+    color: Color = Color.Unspecified,
+    fontSize: TextUnit = TextUnit.Unspecified,
+    fontWeight: FontWeight? = null,
+    fontFamily: FontFamily? = null,
+    letterSpacing: TextUnit = TextUnit.Unspecified,
+    textAlign: TextAlign? = null,
+    lineHeight: TextUnit = TextUnit.Unspecified,
+    overflow: TextOverflow = TextOverflow.Ellipsis,
+    @Suppress("UNUSED_PARAMETER") softWrap: Boolean = false,
+    @Suppress("UNUSED_PARAMETER") maxLines: Int = 1,
+    style: TextStyle = LocalTextStyle.current,
+) {
+    Text(
+        text = text,
+        modifier = modifier,
+        color = color,
+        fontSize = fontSize,
+        fontWeight = fontWeight,
+        fontFamily = fontFamily,
+        letterSpacing = letterSpacing,
+        textAlign = textAlign,
+        lineHeight = lineHeight,
+        overflow = if (overflow == TextOverflow.Visible) TextOverflow.Ellipsis else overflow,
+        softWrap = false,
+        maxLines = 1,
+        style = style,
+    )
 }

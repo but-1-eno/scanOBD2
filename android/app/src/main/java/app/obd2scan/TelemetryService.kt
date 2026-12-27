@@ -264,15 +264,8 @@ internal class TelemetryEngine private constructor(context: Context) {
             )
         }
         startGpsIfPermitted()
-        if (mutableState.value.isRecording) {
-            openRecordingSession(
-                deviceName = "SIMULADOR",
-                deviceAddress = null,
-                ecu = "7E8",
-                protocol = "6",
-                simulated = true,
-            )
-        }
+        // Simulation mode never opens or writes to SQLite recording sessions.
+        closeRecordingSession()
         TelemetryService.syncWithEngine(appContext)
         worker = scope.launch {
             val started = SystemClock.elapsedRealtime()
@@ -397,6 +390,10 @@ internal class TelemetryEngine private constructor(context: Context) {
     }
 
     fun toggleRecording() {
+        if (mutableState.value.mode == HudState.Mode.Simulation) {
+            closeRecordingSession()
+            return
+        }
         val next = !mutableState.value.isRecording
         preferences.isRecording = next
         mutableState.update { it.copy(isRecording = next, recordingError = if (!next) false else it.recordingError) }
@@ -404,22 +401,16 @@ internal class TelemetryEngine private constructor(context: Context) {
             closeRecordingSession()
         } else {
             val current = mutableState.value
-            when (current.mode) {
-                HudState.Mode.Connected -> openRecordingSession(
+            if (current.mode == HudState.Mode.Connected) {
+                openRecordingSession(
                     deviceName = current.deviceName,
                     deviceAddress = current.deviceAddress,
                     ecu = current.ecu,
                     protocol = current.protocol,
                     simulated = false,
                 )
-                HudState.Mode.Simulation -> openRecordingSession(
-                    deviceName = "SIMULADOR",
-                    deviceAddress = null,
-                    ecu = "7E8",
-                    protocol = "6",
-                    simulated = true,
-                )
-                else -> Unit
+            } else {
+                closeRecordingSession()
             }
         }
         if (isSessionRunning()) {
@@ -530,7 +521,7 @@ internal class TelemetryEngine private constructor(context: Context) {
             )
         }
         val sessionId = activeSessionId
-        if (sessionId != null && mutableState.value.isRecording) {
+        if (sessionId != null && mutableState.value.isActivelyRecording) {
             recorder.recordGps(sessionId, gpsData)
         }
     }
@@ -591,6 +582,7 @@ internal class TelemetryEngine private constructor(context: Context) {
         simulated: Boolean,
     ) {
         closeRecordingSession()
+        if (simulated || mutableState.value.mode != HudState.Mode.Connected) return
         val sessionId = UUID.randomUUID().toString()
         activeSessionId = sessionId
         recorder.startSession(
@@ -599,7 +591,7 @@ internal class TelemetryEngine private constructor(context: Context) {
             deviceAddress = deviceAddress,
             ecuId = ecu,
             protocol = protocol,
-            simulated = simulated,
+            simulated = false,
         )
     }
 
@@ -623,7 +615,7 @@ internal class TelemetryEngine private constructor(context: Context) {
         readings[signal] = reading
         if (signal == Signal.Advance) statistics.advance(reading.number)
         val sessionId = activeSessionId
-        if (sessionId != null && mutableState.value.isRecording) {
+        if (sessionId != null && mutableState.value.isActivelyRecording) {
             recorder.recordSample(
                 sessionId = sessionId,
                 signal = signal,
@@ -783,10 +775,10 @@ internal class TelemetryService : Service() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
 
-        val title = if (state.isRecording) {
-            "OBD2 Scan · Gravando telemetria"
-        } else {
-            "OBD2 Scan · Telemetria ativa (REC pausado)"
+        val title = when {
+            state.isActivelyRecording -> "OBD2 Scan · Gravando telemetria"
+            state.mode == HudState.Mode.Simulation -> "OBD2 Scan · Simulação ativa (sem gravação)"
+            else -> "OBD2 Scan · Telemetria ativa (REC pausado)"
         }
         val sourceText = when (state.mode) {
             HudState.Mode.Connected -> "ECU ${state.ecu ?: "7E8"} · ${state.deviceName ?: "Bluetooth"}"
