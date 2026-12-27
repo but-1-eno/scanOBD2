@@ -1,10 +1,11 @@
 [project]
 name = "obd2-scanner-core"
-version = "0.1.0"
+version = "0.2.0"
 requires-python = ">=3.10"
 dependencies = []
 [project.optional-dependencies]
 hardware = ["pyserial>=3.5"]
+ble = ["bleak>=1.0,<4"]
 [build-system]
 requires = ["setuptools>=61"]
 build-backend = "setuptools.build_meta"

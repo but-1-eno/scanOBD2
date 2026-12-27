@@ -2,9 +2,9 @@
 
 **Núcleo de aquisição de dados automotivos em Python, pensado para alimentar um futuro painel de telemetria.**
 
-`Python 3.10+` · `OBD2 Mode 01` · `ELM327 serial` · `v0.1.0`
+`Python 3.10+` · `OBD2 Mode 01` · `ELM327` · `v0.2.0`
 
-> **Estado do projeto:** protótipo funcional em simulação. O protocolo usado pelo carro ainda precisa ser confirmado com um adaptador real.
+> **Estado do projeto:** protótipo funcional em simulação. O protocolo e os PIDs disponíveis ainda precisam ser confirmados com um adaptador real.
 
 [Finalidade](#-finalidade) · [Como funciona](#-como-funciona) · [Executar](#-executar) · [Capturar respostas](#-capturar-respostas) · [Integrar uma interface](#-integrar-uma-interface)
 
@@ -18,7 +18,8 @@ Cada parâmetro é identificado por um **PID**, como `0x0C` para rotação do mo
 
 ```mermaid
 flowchart LR
-    V["Veículo e ECUs"] <--> E["ELM327 serial"]
+    V["Veículo e ECUs"] <--> E["Driver ELM327"]
+    E <--> T["Canal serial, TCP, RFCOMM ou BLE"]
     E <--> C["Core OBD2"]
     S["Simulador"] <--> C
     C --> M["Cache em memória"]
@@ -55,13 +56,37 @@ python demo.py --port COM3 --baudrate 38400
 
 Substitua `COM3` pela porta do adaptador, como `/dev/ttyUSB0` no Linux. Ajuste `--baudrate` se o adaptador usar outra velocidade. O driver usa ELM327 com porta serial, como USB ou Bluetooth clássico (SPP).
 
+### Selecionar a interface
+
+O `ConnectionManager` cria o transporte a partir de uma configuração. O canal é aberto por `Core.connect()`. Para trocar de interface, feche a sessão e crie outra com a nova configuração.
+
+| `--interface` | Configuração |
+| --- | --- |
+| `simulator` | Sem hardware. É o padrão quando nenhuma interface ou porta é informada. |
+| `usb`, `serial` | `--port` e, se necessário, `--baudrate`. |
+| `bluetooth-spp` | Pareie no sistema operacional e passe a porta COM/tty em `--port`. |
+| `bluetooth-rfcomm` | Após o pareamento no sistema, informe `--address` e `--rfcomm-channel`. Requer suporte a sockets RFCOMM. |
+| `bluetooth-ble` | Informe `--address`, `--tx-uuid` para escrita e `--rx-uuid` para notificações. Use `--pair` se necessário e `--no-write-response` quando exigido pelo adaptador. |
+| `wifi` | Com o computador conectado à rede do adaptador, informe `--host` e `--tcp-port`. |
+
+```bash
+python demo.py --list-serial
+python demo.py --interface bluetooth-spp --port COM5
+python demo.py --interface wifi --host 192.168.0.10 --tcp-port 35000
+python -m pip install -e ".[ble]"
+python demo.py --scan-ble
+python demo.py --interface bluetooth-ble --address DEVICE --tx-uuid WRITE_UUID --rx-uuid NOTIFY_UUID
+```
+
+A listagem serial mostra as portas expostas pelo sistema. A busca BLE lista dispositivos próximos. Consulte a configuração do adaptador para identificar a porta ou os UUIDs corretos.
+
 ### ✅ Testes
 
 ```bash
 python -m unittest discover -s tests -v
 ```
 
-A suíte verifica mapas de suporte, conversão de RPM, interpretação de quadros CAN e respostas legadas, descoberta de PIDs e acesso ao cache.
+A suíte cobre descoberta, decodificação, cache, seleção dos canais, TCP local com ELM327 simulado, mocks para serial e BLE e rastreamento de respostas e timeouts.
 
 ## 📋 Capturar respostas
 
@@ -84,9 +109,10 @@ O Core expõe uma API Python local. Em uma interface gráfica, execute `connect(
 ```python
 from time import sleep
 
-from obdcore import Core, Simulator
+from obdcore import ConnectionConfig, ConnectionManager, Core, Interface
 
-core = Core(Simulator())
+config = ConnectionConfig(Interface.SIMULATOR)
+core = Core(ConnectionManager.create(config))
 try:
     core.connect()
 
@@ -122,17 +148,20 @@ Para indicar se um valor está atual, apresente `status` junto com `age_ms`. O `
 | Arquivo | Responsabilidade |
 | --- | --- |
 | [`obdcore/core.py`](obdcore/core.py) | Descoberta, agendamento, decodificação e cache. |
-| [`obdcore/elm.py`](obdcore/elm.py) | Comunicação serial com o ELM327 e interpretação das respostas. |
+| [`obdcore/elm.py`](obdcore/elm.py) | Comandos ELM327 e interpretação das respostas sobre um canal de bytes. |
+| [`obdcore/connectivity/`](obdcore/connectivity/) | Seleção de interface e canais serial, TCP, RFCOMM e BLE. |
 | [`obdcore/simulator.py`](obdcore/simulator.py) | Simulação de duas ECUs. |
 | [`demo.py`](demo.py) | Demonstração de aquisição e leitura do cache no terminal. |
 | [`capture_obd.py`](capture_obd.py) | Registro de catálogo, amostras e respostas do adaptador em JSONL. |
 | [`tests/test_core.py`](tests/test_core.py) | Testes automatizados do núcleo e dos parsers. |
+| [`tests/test_connectivity.py`](tests/test_connectivity.py) | Testes dos canais, da seleção e do driver ELM327. |
+
 
 ## 🛠️ Escopo e próximos passos
 
 - A versão atual realiza **somente leitura pelo Mode 01** e cobre os PIDs anunciados pelas ECUs que responderam à descoberta. Leitura ou limpeza de códigos de falha (DTCs), atuação, codificação, UDS e diagnósticos específicos de fabricantes estão fora desse escopo.
-- O driver possui parsers para CAN de 11 e 29 bits, ISO-TP básico e respostas legadas. A compatibilidade com veículos e adaptadores reais ainda precisa ser validada. BLE e Wi-Fi estão fora do transporte atual.
-- A reconexão é manual. Após um timeout serial, o driver fecha a porta. Para iniciar uma nova sessão na mesma instância, chame `close()` e depois `connect()`.
+- O driver possui parsers para CAN de 11 e 29 bits, ISO-TP básico e respostas legadas. Os canais físicos ainda precisam ser validados em veículos e adaptadores reais.
+- A reconexão é manual. Quando um comando expira, o driver fecha o canal. Para iniciar uma nova sessão na mesma instância, chame `close()` e depois `connect()`.
 - A próxima etapa é capturar respostas reais de um veículo e medir a latência e a taxa efetiva de leitura. A escolha da plataforma do painel ainda está em aberto.
 
 ## 📚 Referências

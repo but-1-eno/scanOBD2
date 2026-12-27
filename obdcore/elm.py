@@ -1,10 +1,11 @@
-"""Comunicação serial com o ELM327, com respostas identificadas por ECU.
+"""Comunicação com o ELM327 por um canal de bytes, com respostas por ECU.
 
 A validação em hardware está pendente.
 """
 import re
 from time import monotonic
 from .core import ProtocolInfo
+from .connectivity.channels import SerialChannel
 
 FAMILIES = {"1":"J1850 PWM","2":"J1850 VPW","3":"ISO 9141-2",
             "4":"KWP2000","5":"KWP2000","6":"CAN","7":"CAN","8":"CAN","9":"CAN"}
@@ -70,21 +71,27 @@ def parse_legacy(text, pid, checksum=True):
     return result
 
 class ELM327:
-    def __init__(self, port, baudrate=38400, timeout=2.0, *, trace=None):
+    def __init__(self, port=None, baudrate=38400, timeout=2.0, *, channel=None, trace=None):
+        if (port is None) == (channel is None):
+            raise ValueError("specify either serial port or channel")
         self.port, self.baudrate, self.timeout = port, baudrate, timeout
-        self.trace=trace
-        self.serial=None
-        self.info=None
-        self._initial=None
+        self.channel = channel if channel is not None else SerialChannel(port, baudrate)
+        self.trace = trace
+        self.info = None
+        self.adapter_id = None
+        self._initial = None
+        self._opened = False
 
     def _command(self, command, timeout=None):
-        if self.serial is None:
-            raise OSError("serial port not connected")
+        if not self._opened:
+            raise OSError("channel not connected")
         started=monotonic()
         buf=bytearray()
         try:
             self._exchange(command, timeout, buf)
         except OSError as exc:
+            # A próxima sessão deve começar sem bytes pendentes deste comando.
+            self.close()
             self._trace(command, started, buf, str(exc))
             raise
         self._trace(command, started, buf)
@@ -95,18 +102,16 @@ class ELM327:
             self.trace(command, bytes(buf), (monotonic()-started)*1000, error)
 
     def _exchange(self, command, timeout, buf):
-        self.serial.write((command+"\r").encode("ascii"))
+        self.channel.write((command+"\r").encode("ascii"))
         deadline=monotonic()+(self.timeout if timeout is None else timeout)
         while monotonic()<deadline:
-            part=self.serial.read(1)
+            part=self.channel.read(1)
             # O prompt indica que o adaptador terminou de responder ao comando.
             if part==b">":
                 return
             buf.extend(part)
             if len(buf)>65536:
                 raise OSError("ELM response too large")
-        # Fecha a porta para evitar que uma resposta atrasada seja lida pelo próximo comando.
-        self.close()
         raise TimeoutError(f"ELM command timed out: {command}")
 
     def _ok(self, command):
@@ -114,11 +119,19 @@ class ELM327:
             raise OSError(f"adapter rejected {command}")
 
     def connect(self):
-        import serial
-        self.serial=serial.Serial(self.port, self.baudrate, timeout=.05, write_timeout=1)
+        self.channel.open()
+        self._opened = True
+        try:
+            return self._initialize()
+        except BaseException:
+            self.close()
+            raise
+
+    def _initialize(self):
         self._command("ATZ", 5)
         for cmd in ("ATE0","ATL1","ATS1","ATH1","ATAT1","ATSP0"):
             self._ok(cmd)
+        self.adapter_id = self._command("ATI")
         # A primeira consulta OBD aciona a detecção automática do protocolo.
         raw=self._command("0100", 30)
         code=self._command("ATDPN").strip().upper()
@@ -150,7 +163,11 @@ class ELM327:
         return self._parse(raw,pid)
 
     def close(self):
-        if self.serial is not None:
-            self.serial.close()
-            self.serial=None
-        self._initial=None
+        try:
+            if self._opened:
+                self.channel.close()
+        finally:
+            self._opened = False
+            self._initial = None
+            self.info = None
+            self.adapter_id = None
