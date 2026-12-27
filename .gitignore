@@ -3,3 +3,5 @@
 __pycache__/
 *.py[cod]
 /pids-*.jsonl
+/android/docs/*
+/android/docs

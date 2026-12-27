@@ -4,6 +4,7 @@ import android.annotation.SuppressLint
 import android.bluetooth.BluetoothSocket
 import android.os.SystemClock
 import java.io.IOException
+import java.util.Locale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
@@ -12,8 +13,20 @@ import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.launch
 
 internal sealed interface ElmEvent {
-    data class Connected(val ecu: String) : ElmEvent
-    data class Sample(val signal: Signal, val reading: Reading?) : ElmEvent
+    data class Connected(
+        val ecu: String,
+        val protocol: String,
+        val adapterVersion: String?,
+        val supportedPidCount: Int,
+        val activePidCount: Int,
+        val targetRateHz: Double,
+    ) : ElmEvent
+
+    data class Sample(
+        val signal: Signal,
+        val reading: Reading?,
+        val latencyMs: Long,
+    ) : ElmEvent
 }
 
 internal class ElmBluetooth(private val socket: BluetoothSocket) {
@@ -33,14 +46,17 @@ internal class ElmBluetooth(private val socket: BluetoothSocket) {
                     timeout.cancel()
                 }
             }
-            command("ATZ", 5000)
+            val atzBanner = command("ATZ", 5000)
             for (setup in listOf("ATE0", "ATL1", "ATS1", "ATH1", "ATAT1", "ATSP0")) {
                 if ("OK" !in command(setup).split(Regex("\\s+"))) {
                     throw IOException("O adaptador rejeitou a configuração ELM327 ($setup).")
                 }
             }
+            val atiResponse = runCatching { command("ATI") }.getOrNull().orEmpty()
+            val adapterVersion = parseAdapterVersion(atiResponse) ?: parseAdapterVersion(atzBanner)
+
             val initial = command("0100", 30_000)
-            val protocol = command("ATDPN").trim().uppercase().removePrefix("A")
+            val protocol = command("ATDPN").trim().uppercase(Locale.US).removePrefix("A")
             if (protocol !in "1".."9" || protocol.length != 1) {
                 throw IOException("Protocolo OBD2 não identificado. Verifique a ignição.")
             }
@@ -51,35 +67,62 @@ internal class ElmBluetooth(private val socket: BluetoothSocket) {
                 ?: throw IOException("A ECU não respondeu. Verifique a ignição e o adaptador.")
 
             val pids = ElmProtocol.supported(0, basic.getValue(ecu)).toMutableSet()
-            for (base in listOf(0x20, 0x40)) {
+            for (base in listOf(0x20, 0x40, 0x60)) {
                 if (base !in pids) break
                 val map = request(base, protocol)[ecu] ?: break
                 pids += ElmProtocol.supported(base, map)
             }
+            val supportedDataPidCount = pids.count { it % 0x20 != 0 }
             val supported = Signal.entries.filter { signal ->
                 signal.pid in pids && !(signal == Signal.LambdaVoltage && Signal.LambdaCurrent.pid in pids)
             }
             if (supported.isEmpty()) throw IOException("A ECU não anunciou os dados usados pelo painel.")
-            emit(ElmEvent.Connected(ecu))
+
+            emit(
+                ElmEvent.Connected(
+                    ecu = ecu,
+                    protocol = protocol,
+                    adapterVersion = adapterVersion,
+                    supportedPidCount = supportedDataPidCount,
+                    activePidCount = supported.size,
+                    targetRateHz = targetPollingRateHz(supported),
+                ),
+            )
+
             val due = supported.associateWith { 0L }.toMutableMap()
             while (true) {
                 val signal = supported.minBy { due.getValue(it) }
                 val waitingMs = due.getValue(signal) - SystemClock.elapsedRealtime()
                 if (waitingMs > 0) delay(waitingMs)
-                val number = request(signal.pid, protocol)[ecu]?.let(signal::decode)
+                val reqStartMs = SystemClock.elapsedRealtime()
+                val payload = request(signal.pid, protocol)[ecu]
                 val now = SystemClock.elapsedRealtime()
+                val latencyMs = (now - reqStartMs).coerceAtLeast(1L)
+                val number = payload?.let(signal::decode)
+                val rawHex = payload?.joinToString("") { "%02X".format(Locale.US, it.toInt() and 255) }
                 due[signal] = now + signal.periodMs
-                emit(ElmEvent.Sample(signal, number?.let { Reading(it, now) }))
+                emit(ElmEvent.Sample(signal, number?.let { Reading(it, now, rawHex) }, latencyMs))
             }
         } finally {
             close()
         }
     }.flowOn(Dispatchers.IO)
 
+    private fun parseAdapterVersion(raw: String): String? =
+        raw.lineSequence()
+            .map { line -> line.filter { it in ' '..'~' }.trim() }
+            .firstOrNull { line ->
+                line.isNotEmpty() &&
+                    !line.equals("ATI", ignoreCase = true) &&
+                    !line.equals("ATZ", ignoreCase = true) &&
+                    line != "?" &&
+                    line != "OK"
+            }
+
     private suspend fun request(pid: Int, protocol: String): Map<String, ByteArray> {
-        val response = command("01%02X".format(pid))
+        val response = command("01%02X".format(Locale.US, pid))
         if (listOf("CAN ERROR", "BUS ERROR", "STOPPED", "BUFFER FULL", "UNABLE TO CONNECT")
-                .any { it in response.uppercase() }) {
+                .any { it in response.uppercase(Locale.US) }) {
             throw IOException("O adaptador perdeu a comunicação com a ECU.")
         }
         return ElmProtocol.responses(response, pid, protocol)

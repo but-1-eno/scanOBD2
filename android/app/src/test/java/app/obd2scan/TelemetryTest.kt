@@ -3,6 +3,7 @@ package app.obd2scan
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class TelemetryTest {
@@ -50,5 +51,83 @@ class TelemetryTest {
         assertEquals(10.0, reset.instant)
         assertEquals(-6.0, reset.advanceMin)
         assertEquals(32.0, reset.advanceMax)
+    }
+
+    @Test
+    fun disconnectedErrorClearsSessionAveragesAndAdvanceExtremes() {
+        val active = HudState(
+            mode = HudState.Mode.Connected,
+            ecu = "7E8",
+            values = mapOf(Signal.RPM to 2450.0, Signal.Advance to 14.0),
+            advanceMin = -4.5,
+            advanceMax = 29.0,
+            instant = 11.4,
+            average = 10.8,
+            hasGpsFix = true,
+            gpsSpeedKmh = 72.0,
+        )
+        val disconnected = active.asDisconnectedError("O adaptador encerrou a conexão.")
+        assertEquals(HudState.Mode.Disconnected, disconnected.mode)
+        assertEquals("O adaptador encerrou a conexão.", disconnected.message)
+        assertNull(disconnected.ecu)
+        assertTrue(disconnected.values.isEmpty())
+        assertNull(disconnected.instant)
+        assertNull(disconnected.average)
+        assertNull(disconnected.advanceMin)
+        assertNull(disconnected.advanceMax)
+        assertFalse(disconnected.hasGpsFix)
+        assertNull(disconnected.gpsSpeedKmh)
+    }
+
+    @Test
+    fun decodesMode01PidsAndBarometricAtm() {
+        assertEquals(40.0, Signal.MAP.decode(byteArrayOf(0x28)) ?: 0.0, 0.001)
+        assertEquals(20.0, Signal.TPS.decode(byteArrayOf(0x33)) ?: 0.0, 0.01)
+        assertEquals(0.4, Signal.O2PreCat.decode(byteArrayOf(0x50, 0x80.toByte())) ?: 0.0, 0.001)
+        assertEquals(1.275, Signal.O2PostCat.decode(byteArrayOf(0xFF.toByte(), 0xFF.toByte())) ?: 0.0, 0.001)
+        assertEquals(6.25, Signal.Stft.decode(byteArrayOf(0x88.toByte())) ?: 0.0, 0.001)
+        assertEquals(12.0, Signal.ModuleVoltage.decode(byteArrayOf(0x2E, 0xE0.toByte())) ?: 0.0, 0.001)
+        assertEquals(60.0, Signal.FuelLevel.decode(byteArrayOf(0x99.toByte())) ?: 0.0, 0.01)
+        assertEquals(40.0, Signal.Ethanol.decode(byteArrayOf(0x66)) ?: 0.0, 0.01)
+        assertEquals(100.0, Signal.Barometric.decode(byteArrayOf(0x64)) ?: 0.0, 0.001)
+
+        val state = HudState(values = mapOf(Signal.Barometric to 101.325))
+        assertEquals(1.0, state.barometricAtm ?: 0.0, 0.0001)
+    }
+
+    @Test
+    fun wcagPaletteSwitchesAutomaticallyBetweenDarkAndDayThemes() {
+        val carbon = paletteForBackground(ThemePreset.Carbon.hex, strongBorders = false)
+        assertFalse(carbon.isDayPalette)
+        assertTrue(carbon.inkContrastRatio >= 4.5)
+        assertTrue(carbon.greenContrastRatio >= 4.5)
+
+        val day = paletteForBackground(ThemePreset.DayMode.hex, strongBorders = true)
+        assertTrue(day.isDayPalette)
+        assertTrue(day.inkContrastRatio >= 15.0)
+        assertTrue(day.greenContrastRatio >= 4.5)
+    }
+
+    @Test
+    fun throughputTrackerMeasuresRollingRateLatencyAndThrottlesPublish() {
+        val tracker = ThroughputTracker(windowMs = 2500L)
+        val first = tracker.record(nowMs = 125L, latencyMs = 125L)
+        assertEquals(8.0, first?.actualRateHz ?: 0.0, 0.01)
+        assertEquals(125.0, first?.avgLatencyMs ?: 0.0, 0.01)
+        assertEquals(125L, first?.minLatencyMs)
+
+        // Within 500ms publish throttle window -> returns null to avoid UI recomposition spam
+        assertNull(tracker.record(nowMs = 250L, latencyMs = 115L))
+        assertNull(tracker.record(nowMs = 375L, latencyMs = 120L))
+        assertNull(tracker.record(nowMs = 500L, latencyMs = 130L))
+
+        val second = tracker.record(nowMs = 625L, latencyMs = 125L)
+        assertEquals(8.0, second?.actualRateHz ?: 0.0, 0.01)
+        assertEquals(123.0, second?.avgLatencyMs ?: 0.0, 0.01)
+        assertEquals(115L, second?.minLatencyMs)
+
+        val diagState = HudState(minLatencyMs = 125L, avgLatencyMs = 125.0)
+        assertEquals(8.0, diagState.adapterPeakCeilingHz ?: 0.0, 0.01)
+        assertEquals(8.0, diagState.adapterSustainedCeilingHz ?: 0.0, 0.01)
     }
 }
