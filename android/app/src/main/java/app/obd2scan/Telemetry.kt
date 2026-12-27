@@ -1,21 +1,66 @@
 package app.obd2scan
 
+import java.util.Locale
 import kotlin.math.cos
+import kotlin.math.pow
 import kotlin.math.round
+import kotlin.math.roundToInt
 import kotlin.math.sin
 
-internal enum class Signal(val pid: Int, val bytes: Int, val periodMs: Long) {
-    RPM(0x0C, 2, 180),
-    Speed(0x0D, 1, 500),
-    FuelRate(0x5E, 2, 650),
-    Advance(0x0E, 1, 400),
-    Load(0x04, 1, 550),
-    LambdaVoltage(0x24, 4, 550),
-    LambdaCurrent(0x34, 4, 550),
-    LambdaTarget(0x44, 2, 950),
-    Coolant(0x05, 1, 2400),
-    Intake(0x0F, 1, 2400),
-    Trim(0x07, 1, 2000);
+internal const val DEFAULT_SHIFT_LIGHT_RPM = 5800
+internal const val KPA_PER_ATM = 101.325
+
+internal fun kpaToAtm(kPa: Double): Double = kPa / KPA_PER_ATM
+
+internal fun barometricAltitudeMeters(kPa: Double): Int =
+    (44330.0 * (1.0 - (kPa / KPA_PER_ATM).coerceAtLeast(0.01).pow(0.190295))).roundToInt()
+
+internal fun elmProtocolDescription(protocol: String?): String = when (protocol?.trim()) {
+    "1" -> "1 · SAE J1850 PWM"
+    "2" -> "2 · SAE J1850 VPW"
+    "3" -> "3 · ISO 9141-2"
+    "4" -> "4 · ISO 14230 KWP (5 baud)"
+    "5" -> "5 · ISO 14230 KWP (fast)"
+    "6" -> "6 · ISO 15765-4 CAN (11b/500k)"
+    "7" -> "7 · ISO 15765-4 CAN (29b/500k)"
+    "8" -> "8 · ISO 15765-4 CAN (11b/250k)"
+    "9" -> "9 · ISO 15765-4 CAN (29b/250k)"
+    null, "" -> "—"
+    else -> protocol
+}
+
+internal fun targetPollingRateHz(signals: Iterable<Signal>): Double =
+    round(signals.sumOf { 1000.0 / it.periodMs } * 10.0) / 10.0
+
+internal enum class Signal(
+    val pid: Int,
+    val bytes: Int,
+    val periodMs: Long,
+    val unit: String,
+    val sqlName: String,
+) {
+    RPM(0x0C, 2, 160, "RPM", "RPM"),
+    Speed(0x0D, 1, 350, "km/h", "SPEED"),
+    FuelRate(0x5E, 2, 650, "L/h", "FUEL_RATE"),
+    Advance(0x0E, 1, 350, "deg", "ADVANCE"),
+    Load(0x04, 1, 450, "%", "LOAD"),
+    LambdaVoltage(0x24, 4, 550, "lambda", "LAMBDA_VOLTAGE"),
+    LambdaCurrent(0x34, 4, 550, "lambda", "LAMBDA_CURRENT"),
+    LambdaTarget(0x44, 2, 950, "lambda", "LAMBDA_TARGET"),
+    Coolant(0x05, 1, 2400, "C", "COOLANT"),
+    Intake(0x0F, 1, 2400, "C", "INTAKE"),
+    Trim(0x07, 1, 1800, "%", "LTFT"),
+    Stft(0x06, 1, 450, "%", "STFT"),
+    MAP(0x0B, 1, 400, "kPa", "MAP"),
+    TPS(0x11, 1, 280, "%", "TPS"),
+    O2PreCat(0x14, 2, 400, "V", "O2_PRE_CAT"),
+    O2PostCat(0x15, 2, 700, "V", "O2_POST_CAT"),
+    FuelLevel(0x2F, 1, 4000, "%", "FUEL_LEVEL"),
+    Barometric(0x33, 1, 5000, "kPa", "BAROMETRIC"),
+    ModuleVoltage(0x42, 2, 2000, "V", "MODULE_VOLTAGE"),
+    Ethanol(0x52, 1, 5000, "%", "ETHANOL");
+
+    val pidHex: String = "%02X".format(Locale.US, pid)
 
     fun decode(payload: ByteArray): Double? {
         if (payload.size != bytes) return null
@@ -23,30 +68,128 @@ internal enum class Signal(val pid: Int, val bytes: Int, val periodMs: Long) {
         val ab = if (bytes > 1) a * 256 + (payload[1].toInt() and 255) else 0
         return when (this) {
             RPM -> ab / 4.0
-            Speed -> a.toDouble()
+            Speed, MAP, Barometric -> a.toDouble()
             FuelRate -> ab / 20.0
-            Advance -> a / 2.0 - 64
-            Load -> a * 100.0 / 255
+            Advance -> a / 2.0 - 64.0
+            Load, TPS, FuelLevel, Ethanol -> a * 100.0 / 255.0
             LambdaVoltage, LambdaCurrent, LambdaTarget -> ab / 32768.0
             Coolant, Intake -> a - 40.0
-            Trim -> (a - 128) * 100.0 / 128
+            Trim, Stft -> (a - 128) * 100.0 / 128.0
+            O2PreCat, O2PostCat -> a / 200.0
+            ModuleVoltage -> ab / 1000.0
         }
     }
 }
 
-internal data class Reading(val number: Double, val timeMs: Long)
+internal data class Reading(
+    val number: Double,
+    val timeMs: Long,
+    val rawHex: String? = null,
+)
+
+internal data class ThroughputSnapshot(
+    val actualRateHz: Double,
+    val avgLatencyMs: Double,
+    val minLatencyMs: Long,
+    val lastLatencyMs: Long,
+)
+
+internal class ThroughputTracker(private val windowMs: Long = 2500L) {
+    private data class SampleTiming(val timeMs: Long, val latencyMs: Long)
+
+    private val recent = ArrayDeque<SampleTiming>()
+    private var minObservedMs: Long? = null
+    private var lastPublishedAtMs: Long = 0L
+
+    fun reset() {
+        recent.clear()
+        minObservedMs = null
+        lastPublishedAtMs = 0L
+    }
+
+    fun record(nowMs: Long, latencyMs: Long, forcePublish: Boolean = false): ThroughputSnapshot? {
+        val cleanLatency = latencyMs.coerceAtLeast(1L)
+        recent.addLast(SampleTiming(nowMs, cleanLatency))
+        while (recent.isNotEmpty() && nowMs - recent.first().timeMs > windowMs) {
+            recent.removeFirst()
+        }
+        val minLat = minObservedMs?.let { minOf(it, cleanLatency) } ?: cleanLatency
+        minObservedMs = minLat
+
+        if (!forcePublish && lastPublishedAtMs != 0L && nowMs - lastPublishedAtMs < PUBLISH_INTERVAL_MS) {
+            return null
+        }
+        lastPublishedAtMs = nowMs
+
+        val count = recent.size
+        val avgMs = recent.sumOf { it.latencyMs }.toDouble() / count
+        val effectiveWindowSec = if (count >= 2) {
+            ((nowMs - recent.first().timeMs).coerceAtLeast(0L) + recent.first().latencyMs) / 1000.0
+        } else {
+            cleanLatency / 1000.0
+        }
+        val rateHz = if (effectiveWindowSec > 0.0) count / effectiveWindowSec else 0.0
+
+        return ThroughputSnapshot(
+            actualRateHz = round(rateHz * 10.0) / 10.0,
+            avgLatencyMs = round(avgMs * 10.0) / 10.0,
+            minLatencyMs = minLat,
+            lastLatencyMs = cleanLatency,
+        )
+    }
+
+    private companion object {
+        const val PUBLISH_INTERVAL_MS = 500L
+    }
+}
 
 internal data class HudState(
     val mode: Mode = Mode.Simulation,
     val message: String? = null,
     val ecu: String? = null,
+    val protocol: String? = null,
+    val deviceName: String? = null,
+    val deviceAddress: String? = null,
+    val adapterVersion: String? = null,
+    val supportedPidCount: Int = 0,
+    val activePidCount: Int = 0,
+    val targetRateHz: Double = 0.0,
+    val actualRateHz: Double? = null,
+    val avgLatencyMs: Double? = null,
+    val minLatencyMs: Long? = null,
+    val lastLatencyMs: Long? = null,
     val values: Map<Signal, Double> = emptyMap(),
     val advanceMin: Double? = null,
     val advanceMax: Double? = null,
     val instant: Double? = null,
     val average: Double? = null,
+    val isRecording: Boolean = true,
+    val recordingError: Boolean = false,
+    val shiftLightRpm: Int = DEFAULT_SHIFT_LIGHT_RPM,
+    val backgroundHex: String = ThemePreset.Carbon.hex,
+    val strongBorders: Boolean = false,
+    val splashProgress: Float = 0f,
+    val splashFallback: Boolean = false,
+    val splashStatus: String = "Iniciando telemetria OBD2...",
+    val hasGpsFix: Boolean = false,
+    val gpsSpeedKmh: Double? = null,
 ) {
-    enum class Mode { Simulation, Connecting, Connected, Disconnected }
+    enum class Mode { Splash, Simulation, Connecting, Connected, Disconnected }
+
+    val isShiftActive: Boolean
+        get() = (values[Signal.RPM] ?: 0.0) >= shiftLightRpm
+
+    val barometricAtm: Double?
+        get() = values[Signal.Barometric]?.let(::kpaToAtm)
+
+    val barometricAltitude: Int?
+        get() = values[Signal.Barometric]?.let(::barometricAltitudeMeters)
+
+    val adapterPeakCeilingHz: Double?
+        get() = minLatencyMs?.takeIf { it > 0L }?.let { round((1000.0 / it) * 10.0) / 10.0 }
+
+    val adapterSustainedCeilingHz: Double?
+        get() = avgLatencyMs?.takeIf { it > 0.0 }?.let { round((1000.0 / it) * 10.0) / 10.0 }
 }
 
 internal class SessionStatistics {
@@ -71,7 +214,7 @@ internal class SessionStatistics {
 
     fun snapshot(base: HudState, readings: Map<Signal, Reading>, nowMs: Long): HudState {
         val fresh = readings.filter { (signal, reading) ->
-            nowMs - reading.timeMs <= maxOf(1300, signal.periodMs * 3)
+            nowMs - reading.timeMs <= maxOf(4500L, signal.periodMs * 4)
         }
         val speed = fresh[Signal.Speed]
         val fuel = fresh[Signal.FuelRate]
@@ -79,14 +222,14 @@ internal class SessionStatistics {
             speed.number / fuel.number
         } else null
         if (speed != null && fuel != null && minOf(speed.timeMs, fuel.timeMs) >= averageStartedAtMs &&
-            kotlin.math.abs(speed.timeMs - fuel.timeMs) <= 1200
+            kotlin.math.abs(speed.timeMs - fuel.timeMs) <= 2500
         ) {
             val previous = lastPair
             if (previous == null || (previous.first.timeMs < speed.timeMs && previous.second.timeMs < fuel.timeMs)) {
                 if (previous != null) {
                     val earlierMs = maxOf(previous.first.timeMs, previous.second.timeMs)
                     val elapsedMs = maxOf(speed.timeMs, fuel.timeMs) - earlierMs
-                    if (elapsedMs in 1..2500) {
+                    if (elapsedMs in 1..4000) {
                         distanceKm += (previous.first.number + speed.number) / 2 * elapsedMs / 3_600_000
                         fuelLitres += (previous.second.number + fuel.number) / 2 * elapsedMs / 3_600_000
                     }
@@ -106,18 +249,49 @@ internal class SessionStatistics {
     }
 }
 
+internal val SIMULATED_SIGNALS: List<Signal> = listOf(
+    Signal.RPM,
+    Signal.Speed,
+    Signal.FuelRate,
+    Signal.Advance,
+    Signal.Load,
+    Signal.TPS,
+    Signal.MAP,
+    Signal.LambdaCurrent,
+    Signal.LambdaTarget,
+    Signal.O2PreCat,
+    Signal.O2PostCat,
+    Signal.Stft,
+    Signal.Trim,
+    Signal.Coolant,
+    Signal.Intake,
+    Signal.Barometric,
+    Signal.ModuleVoltage,
+    Signal.FuelLevel,
+    Signal.Ethanol,
+)
+
 internal fun simulatedReadings(elapsedMs: Long): Map<Signal, Double> {
     val t = elapsedMs / 1000.0
     return mapOf(
-        Signal.RPM to round(3550 + 2650 * sin(t / 5)),
-        Signal.Speed to round(62 + 21 * sin(t / 6)),
-        Signal.FuelRate to (6.0 + 2.5 * sin(t / 5)),
-        Signal.Advance to round((13 + 17 * cos(t / 4)) * 2) / 2,
-        Signal.Load to (54 + 33 * sin(t / 5)),
-        Signal.LambdaCurrent to (0.98 - 0.06 * sin(t / 5)),
+        Signal.RPM to round(3400 + 2550 * sin(t / 5.0)),
+        Signal.Speed to round(64 + 32 * sin(t / 6.0)).coerceAtLeast(0.0),
+        Signal.FuelRate to (5.8 + 2.7 * sin(t / 5.0)),
+        Signal.Advance to round((14 + 16 * cos(t / 4.0)) * 2) / 2.0,
+        Signal.Load to (52 + 34 * sin(t / 5.0)),
+        Signal.TPS to (28 + 24 * sin(t / 5.0)).coerceIn(3.0, 98.0),
+        Signal.MAP to round(56 + 32 * sin(t / 5.0)),
+        Signal.LambdaCurrent to (0.99 - 0.05 * sin(t / 5.0)),
         Signal.LambdaTarget to 1.0,
-        Signal.Coolant to (92 + 2 * sin(t / 14)),
-        Signal.Intake to (31 + 3 * sin(t / 16)),
-        Signal.Trim to 3.125,
+        Signal.O2PreCat to (0.47 + 0.34 * sin(t * 1.8)).coerceIn(0.08, 0.90),
+        Signal.O2PostCat to (0.65 + 0.05 * sin(t / 7.0)),
+        Signal.Stft to round((1.4 + 4.8 * sin(t / 3.5)) * 10) / 10.0,
+        Signal.Trim to -3.90625,
+        Signal.Coolant to (90 + 3 * sin(t / 15.0)),
+        Signal.Intake to (33 + 3 * sin(t / 16.0)),
+        Signal.Barometric to 93.0,
+        Signal.ModuleVoltage to (13.96 + 0.16 * sin(t / 9.0)),
+        Signal.FuelLevel to 76.0,
+        Signal.Ethanol to 72.0,
     )
 }
