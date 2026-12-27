@@ -1,0 +1,4 @@
+/codex-files/
+/.vscode/
+__pycache__/
+*.py[cod]
