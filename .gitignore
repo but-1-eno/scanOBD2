@@ -1,7 +1,7 @@
-/codex-files/
+/old/
+/.gradle/
+/.kotlin/
+/.idea/
 /.vscode/
-__pycache__/
-*.py[cod]
-/pids-*.jsonl
-/android/docs/*
-/android/docs
+/local.properties
+**/build/

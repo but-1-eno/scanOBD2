@@ -1,6 +1,0 @@
-
-[ble]
-bleak<4,>=1.0
-
-[hardware]
-pyserial>=3.5

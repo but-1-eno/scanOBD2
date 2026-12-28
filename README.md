@@ -52,10 +52,8 @@ flowchart LR
 
 ## Compilar
 
-O app requer **Android 6.0 (API 23) ou superior**. Para compilar, abra a pasta `android/` no Android Studio com **JDK 17** e a **plataforma Android SDK 36**. No Windows, execute a partir da raiz do repositório.
+O app requer **Android 6.0 (API 23) ou superior**. Para compilar, abra a raiz do repositório no Android Studio com **JDK 17** e a **plataforma Android SDK 36**. No Windows, execute a partir da raiz do repositório.
 
 ```powershell
-Set-Location .\android
 .\gradlew.bat testDebugUnitTest lintDebug assembleDebug
 ```
-
