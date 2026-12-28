@@ -67,7 +67,7 @@ internal class ElmBluetooth(private val socket: BluetoothSocket) {
                 ?: throw IOException("A ECU não respondeu. Verifique a ignição e o adaptador.")
 
             val pids = ElmProtocol.supported(0, basic.getValue(ecu)).toMutableSet()
-            for (base in listOf(0x20, 0x40, 0x60)) {
+            for (base in 0x20..0xA0 step 0x20) {
                 if (base !in pids) break
                 val map = request(base, protocol)[ecu] ?: break
                 pids += ElmProtocol.supported(base, map)

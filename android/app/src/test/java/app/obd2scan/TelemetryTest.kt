@@ -96,6 +96,47 @@ class TelemetryTest {
     }
 
     @Test
+    fun injectedFlowConvertsLitresPerHourAndDistinguishesZeroFromUnavailable() {
+        assertNull(HudState().injectedCcPerMin)
+        assertEquals(100.0, HudState(values = mapOf(Signal.FuelRate to 6.0)).injectedCcPerMin ?: -1.0, 0.001)
+        assertEquals(0.0, HudState(values = mapOf(Signal.FuelRate to 0.0)).injectedCcPerMin ?: -1.0, 0.001)
+    }
+
+    @Test
+    fun decodesAdvertisedActualGearAndKeepsNeutralDistinctFromMissing() {
+        val payload = ElmProtocol.responses("7E8 06 41 A4 03 30 04 00", 0xA4, "6").getValue("7E8")
+        assertEquals(3.0, Signal.ActualGear.decode(payload))
+        assertEquals(0.0, Signal.ActualGear.decode(byteArrayOf(0x01, 0x00, 0x04, 0x00)))
+        assertNull(Signal.ActualGear.decode(byteArrayOf(0x02, 0x30, 0x04, 0x00)))
+        assertNull(Signal.ActualGear.decode(byteArrayOf(0x01, 0x30)))
+    }
+
+    @Test
+    fun shiftLightRequiresFreshRpmPositiveObdSpeedAndEngagedGear() {
+        val now = 10_000L
+        val base = HudState(mode = HudState.Mode.Connected, shiftLightRpm = 5800, gpsSpeedKmh = 60.0)
+        val engaged = mapOf(
+            Signal.RPM to Reading(5800.0, now),
+            Signal.Speed to Reading(60.0, now),
+            Signal.ActualGear to Reading(2.0, now),
+        )
+        fun active(readings: Map<Signal, Reading>): Boolean =
+            SessionStatistics().snapshot(base, readings, now).isShiftActive(now)
+
+        assertTrue(active(engaged))
+        assertFalse(active(engaged + (Signal.RPM to Reading(5799.0, now))))
+        assertFalse(active(engaged + (Signal.Speed to Reading(0.0, now))))
+        assertFalse(active(engaged - Signal.Speed))
+        assertFalse(active(engaged + (Signal.ActualGear to Reading(0.0, now))))
+        assertFalse(active(engaged - Signal.ActualGear))
+        assertFalse(active(engaged + (Signal.ActualGear to Reading(2.0, now - 2000))))
+
+        val valid = SessionStatistics().snapshot(base, engaged, now)
+        assertFalse(valid.isShiftActive(now + 2000))
+        assertFalse(valid.copy(mode = HudState.Mode.Disconnected).isShiftActive(now))
+    }
+
+    @Test
     fun wcagPaletteSwitchesAutomaticallyBetweenDarkAndDayThemes() {
         val carbon = paletteForBackground(ThemePreset.Carbon.hex, strongBorders = false)
         assertFalse(carbon.isDayPalette)

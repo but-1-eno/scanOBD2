@@ -9,6 +9,7 @@ import kotlin.math.sin
 
 internal const val DEFAULT_SHIFT_LIGHT_RPM = 5800
 internal const val KPA_PER_ATM = 101.325
+private const val SHIFT_INPUT_AGE_MS = 1_800L
 
 internal fun kpaToAtm(kPa: Double): Double = kPa / KPA_PER_ATM
 
@@ -41,6 +42,7 @@ internal enum class Signal(
 ) {
     RPM(0x0C, 2, 160, "RPM", "RPM"),
     Speed(0x0D, 1, 350, "km/h", "SPEED"),
+    ActualGear(0xA4, 4, 350, "gear", "ACTUAL_GEAR"),
     FuelRate(0x5E, 2, 650, "L/h", "FUEL_RATE"),
     Advance(0x0E, 1, 350, "deg", "ADVANCE"),
     Load(0x04, 1, 450, "%", "LOAD"),
@@ -70,6 +72,8 @@ internal enum class Signal(
         return when (this) {
             RPM -> ab / 4.0
             Speed, MAP, Barometric -> a.toDouble()
+            // A0 announces gear status; B7..B4 report the actual gear (zero is neutral).
+            ActualGear -> if ((a and 1) != 0) ((payload[1].toInt() and 0xF0) shr 4).toDouble() else null
             FuelRate -> ab / 20.0
             Advance -> a / 2.0 - 64.0
             Load, TPS, FuelLevel, Ethanol -> a * 100.0 / 255.0
@@ -175,14 +179,24 @@ internal data class HudState(
     val splashStatus: String = "Iniciando telemetria OBD2...",
     val hasGpsFix: Boolean = false,
     val gpsSpeedKmh: Double? = null,
+    val shiftLightExpiresAtMs: Long? = null,
 ) {
     enum class Mode { Splash, Simulation, Connecting, Connected, Disconnected }
 
     val isActivelyRecording: Boolean
         get() = isRecording && mode == Mode.Connected
 
-    val isShiftActive: Boolean
-        get() = (values[Signal.RPM] ?: 0.0) >= shiftLightRpm
+    fun isShiftActive(nowMs: Long): Boolean =
+        (mode == Mode.Connected || mode == Mode.Simulation) &&
+            shiftLightExpiresAtMs?.let { nowMs < it } == true &&
+            (values[Signal.RPM] ?: 0.0) >= shiftLightRpm &&
+            (values[Signal.Speed] ?: 0.0) > 0.0 &&
+            (values[Signal.ActualGear] ?: 0.0) > 0.0
+
+    val injectedCcPerMin: Double?
+        get() = values[Signal.FuelRate]
+            ?.takeIf { it.isFinite() && it >= 0.0 }
+            ?.let { it * 1000.0 / 60.0 }
 
     val barometricAtm: Double?
         get() = values[Signal.Barometric]?.let(::kpaToAtm)
@@ -223,6 +237,11 @@ internal class SessionStatistics {
         }
         val speed = fresh[Signal.Speed]
         val fuel = fresh[Signal.FuelRate]
+        val rpm = fresh[Signal.RPM]
+        val gear = fresh[Signal.ActualGear]
+        val shiftExpiry = if (rpm != null && speed != null && gear != null) {
+            minOf(rpm.timeMs, speed.timeMs, gear.timeMs) + SHIFT_INPUT_AGE_MS
+        } else null
         val instant = if (speed != null && fuel != null && speed.number > 0 && fuel.number > 0) {
             speed.number / fuel.number
         } else null
@@ -250,6 +269,7 @@ internal class SessionStatistics {
             advanceMax = high,
             instant = instant,
             average = if (fuelLitres > 0) distanceKm / fuelLitres else null,
+            shiftLightExpiresAtMs = shiftExpiry,
         )
     }
 }
@@ -257,6 +277,7 @@ internal class SessionStatistics {
 internal val SIMULATED_SIGNALS: List<Signal> = listOf(
     Signal.RPM,
     Signal.Speed,
+    Signal.ActualGear,
     Signal.FuelRate,
     Signal.Advance,
     Signal.Load,
@@ -282,6 +303,7 @@ internal fun simulatedReadings(elapsedMs: Long): Map<Signal, Double> {
     return mapOf(
         Signal.RPM to round(3400 + 2550 * sin(t / 5.0)),
         Signal.Speed to round(64 + 32 * sin(t / 6.0)).coerceAtLeast(0.0),
+        Signal.ActualGear to 3.0,
         Signal.FuelRate to (5.8 + 2.7 * sin(t / 5.0)),
         Signal.Advance to round((14 + 16 * cos(t / 4.0)) * 2) / 2.0,
         Signal.Load to (52 + 34 * sin(t / 5.0)),

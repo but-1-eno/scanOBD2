@@ -1,5 +1,6 @@
 package app.obd2scan
 
+import android.os.SystemClock
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
@@ -71,6 +72,7 @@ import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import java.util.Locale
 import kotlin.math.roundToInt
+import kotlinx.coroutines.delay
 
 internal const val GAUGE_MAX_RPM = 7000
 internal val Portuguese = Locale.forLanguageTag("pt-BR")
@@ -259,9 +261,7 @@ internal fun Hud(
             }
         }
 
-        if (state.isShiftActive) {
-            ShiftLightOverlay(state = state)
-        }
+        ShiftLightWhenActive(state)
     }
 }
 
@@ -1282,80 +1282,106 @@ internal fun ConsumptionClusterCard(
     modifier: Modifier,
 ) {
     HudCard(palette, ui, modifier) {
+        HudText(
+            text = "CONSUMO",
+            color = palette.muted,
+            fontFamily = FontFamily.SansSerif,
+            fontWeight = FontWeight.Bold,
+            fontSize = ui.sp(10f),
+            letterSpacing = ui.sp(1.0f),
+        )
+        ConsumptionReading(
+            label = "MÉDIO DA SESSÃO",
+            value = state.average,
+            unit = "km/L",
+            fontSizeSp = if (ui.isLandscape) 36f else 32f,
+            decimals = 1,
+            palette = palette,
+            ui = ui,
+        )
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .height(1.dp)
+                .background(palette.border),
+        )
         Row(
             Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(ui.dp(8f)),
+        ) {
+            ConsumptionReading(
+                label = "INJEÇÃO",
+                value = state.injectedCcPerMin,
+                unit = "cc/min",
+                fontSizeSp = 17f,
+                decimals = 0,
+                palette = palette,
+                ui = ui,
+                modifier = Modifier.weight(1f),
+                unitSizeSp = 8.5f,
+            )
+            ConsumptionReading(
+                label = "INSTANTÂNEO",
+                value = state.instant,
+                unit = "km/L",
+                fontSizeSp = 17f,
+                decimals = 1,
+                palette = palette,
+                ui = ui,
+                modifier = Modifier.weight(1f),
+                unitSizeSp = 8.5f,
+            )
+        }
+        val canReset = state.average != null
+        val buttonShape = RoundedCornerShape(ui.dp(5f))
+        Box(
+            Modifier
+                .align(Alignment.End)
+                .clip(buttonShape)
+                .background(palette.cardAlt)
+                .border(1.dp, palette.border, buttonShape)
+                .clickable(enabled = canReset, onClick = onResetAverage)
+                .padding(horizontal = ui.dp(7f), vertical = ui.dp(2.5f)),
         ) {
             HudText(
-                text = "CONSUMO",
-                color = palette.muted,
-                fontFamily = FontFamily.SansSerif,
+                text = "ZERAR",
+                color = if (canReset) palette.ink else palette.muted.copy(alpha = 0.5f),
+                fontFamily = FontFamily.Monospace,
                 fontWeight = FontWeight.Bold,
-                fontSize = ui.sp(10f),
-                letterSpacing = ui.sp(1.0f),
-                maxLines = 1,
+                fontSize = ui.sp(8.8f),
             )
-            val canReset = state.average != null
-            Box(
-                Modifier
-                    .clip(RoundedCornerShape(ui.dp(5f)))
-                    .background(palette.cardAlt)
-                    .border(1.dp, palette.border, RoundedCornerShape(ui.dp(5f)))
-                    .clickable(enabled = canReset, onClick = onResetAverage)
-                    .padding(horizontal = ui.dp(7f), vertical = ui.dp(2.5f)),
-            ) {
-                HudText(
-                    text = "ZERAR",
-                    color = if (canReset) palette.ink else palette.muted.copy(alpha = 0.5f),
-                    fontFamily = FontFamily.Monospace,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = ui.sp(8.8f),
-                    maxLines = 1,
-                )
-            }
         }
+    }
+}
 
-        Row(
-            Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(ui.dp(10f)),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Column(Modifier.weight(1f)) {
-                HudText(
-                    text = "INSTANTÂNEO",
-                    color = palette.muted,
-                    fontFamily = FontFamily.Monospace,
-                    fontSize = ui.sp(8.5f),
-                    maxLines = 1,
-                )
-                MetricValueRow(
-                    valueText = formatNumber(state.instant, 1),
-                    unit = "km/L",
-                    valueColor = if (state.instant == null) palette.muted else palette.ink,
-                    fontSizeSp = 22f,
-                    palette = palette,
-                    ui = ui,
-                )
-            }
-            Column(Modifier.weight(1f)) {
-                HudText(
-                    text = "MÉDIO",
-                    color = palette.muted,
-                    fontFamily = FontFamily.Monospace,
-                    fontSize = ui.sp(8.5f),
-                    maxLines = 1,
-                )
-                MetricValueRow(
-                    valueText = formatNumber(state.average, 1),
-                    unit = "km/L",
-                    valueColor = if (state.average == null) palette.muted else palette.ink,
-                    fontSizeSp = 22f,
-                    palette = palette,
-                    ui = ui,
-                )
-            }
-        }
+@Composable
+private fun ConsumptionReading(
+    label: String,
+    value: Double?,
+    unit: String,
+    fontSizeSp: Float,
+    decimals: Int,
+    palette: HudPalette,
+    ui: UiScale,
+    modifier: Modifier = Modifier,
+    unitSizeSp: Float = 10.5f,
+) {
+    Column(modifier) {
+        HudText(
+            text = label,
+            color = palette.muted,
+            fontFamily = FontFamily.Monospace,
+            fontSize = ui.sp(8.5f),
+        )
+        MetricValueRow(
+            valueText = formatNumber(value, decimals),
+            unit = unit,
+            valueColor = valueOrMuted(value, palette.ink, palette),
+            fontSizeSp = fontSizeSp,
+            palette = palette,
+            ui = ui,
+            unitSizeSp = unitSizeSp,
+        )
     }
 }
 
@@ -2683,6 +2709,18 @@ private fun ActionChip(
 // ============================================================================
 
 @Composable
+private fun ShiftLightWhenActive(state: HudState) {
+    val expiresAt = state.shiftLightExpiresAtMs ?: return
+    if (!state.isShiftActive(SystemClock.elapsedRealtime())) return
+    var fresh by remember(expiresAt) { mutableStateOf(true) }
+    LaunchedEffect(expiresAt) {
+        delay((expiresAt - SystemClock.elapsedRealtime()).coerceAtLeast(0L))
+        fresh = false
+    }
+    if (fresh) ShiftLightOverlay(state)
+}
+
+@Composable
 private fun ShiftLightOverlay(state: HudState) {
     val transition = rememberInfiniteTransition(label = "shift_strobe")
     val flash by transition.animateFloat(
@@ -2885,6 +2923,7 @@ private fun MetricValueRow(
     fontSizeSp: Float,
     palette: HudPalette,
     ui: UiScale,
+    unitSizeSp: Float = 10.5f,
 ) {
     Row(
         verticalAlignment = Alignment.Bottom,
@@ -2907,7 +2946,7 @@ private fun MetricValueRow(
                 color = palette.muted,
                 fontFamily = FontFamily.Monospace,
                 fontWeight = FontWeight.SemiBold,
-                fontSize = ui.sp(10.5f),
+                fontSize = ui.sp(unitSizeSp),
                 modifier = Modifier.padding(bottom = ui.dp(2.5f)),
                 maxLines = 1,
             )
