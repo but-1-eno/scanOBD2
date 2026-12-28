@@ -59,6 +59,3 @@ Set-Location .\android
 .\gradlew.bat testDebugUnitTest lintDebug assembleDebug
 ```
 
-O APK de depuração é gerado em `android/app/build/outputs/apk/debug/app-debug.apk`.
-
-Para detalhes do fluxo de leitura, da interface e do banco local, consulte a [documentação técnica do app](android/docs/README.md).
