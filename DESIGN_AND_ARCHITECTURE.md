@@ -59,7 +59,7 @@
 - **Proibição de quebra de linha nos cards:** todos os textos passam pelo wrapper `HudText` (em `Hud.kt`), que força internamente `maxLines = 1`, `softWrap = false` e `overflow = Ellipsis` (`Visible` é convertido em `Ellipsis`; os parâmetros `softWrap`/`maxLines` são ignorados), combinados com escalonamento tipográfico proporcional ao viewport horizontal (`BoxWithConstraints`).
 - **`CONFIG` pode ter scroll vertical** (`verticalScroll`) para acomodar com folga os controles de tema, Shift Light e o painel técnico de **Diagnóstico do Adaptador OBD2 & Limites da ECU**.
 - Em `CONFIG`, exibir:
-  - **Adaptador OBD2:** nome, MAC salvo, versão ELM327 (`ATI`), protocolo (`ATDPN`), ECU (`7E8`) e quantidade de PIDs suportados.
+  - **Adaptador OBD2:** nome, MAC salvo, versão ELM327 (`ATI`), protocolo (`ATDPN`), ECU selecionada e quantidade de PIDs suportados.
   - **Velocidade de leitura:** taxa real (`leit/s` / `Hz`), latência média e mínima/última (`ms/PID`).
   - **Limites da ECU / adaptador:** teto estimado de atualização (`1000 / minLatencyMs` e média) vs. taxa alvo somada dos PIDs ativos.
 - Todas as telas devem respeitar `WindowInsets.safeDrawing` e algarismos tabulares (`fontFeatureSettings = "tnum"`).
@@ -108,7 +108,7 @@
 ```sql
 CREATE TABLE IF NOT EXISTS telemetry_sessions (
     id              TEXT PRIMARY KEY,       -- UUID v4 da sessão
-    device_name     TEXT,                   -- Ex.: "OBDII"
+    device_name     TEXT,                   -- Nome do adaptador Bluetooth
     device_address  TEXT,                   -- MAC Bluetooth salvo para auto-connect
     ecu_id          TEXT,                   -- Ex.: "7E8"
     protocol        TEXT,                   -- Resposta ATDPN
@@ -205,4 +205,4 @@ CREATE INDEX IF NOT EXISTS idx_telemetry_1hz_unsynced
 
 ### Persistência do Último Adaptador Bluetooth
 - Salvar `device_name` e `device_address` (MAC) em **DataStore Preferences** (`app_preferences`) ao conectar com sucesso.
-- Ao abrir o app (tela **Splash 3s**), tentar reconectar automaticamente ao dispositivo salvo.
+- Ao abrir o app (tela **Splash de 3 s**), tentar reconectar automaticamente ao dispositivo salvo.

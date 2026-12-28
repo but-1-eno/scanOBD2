@@ -1,4 +1,4 @@
-﻿package app.obd2scan
+package app.obd2scan
 
 import android.Manifest
 import android.annotation.SuppressLint

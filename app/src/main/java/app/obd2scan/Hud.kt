@@ -1630,7 +1630,7 @@ internal fun BarometricAtmCard(
 }
 
 // ============================================================================
-// 10 · Screen 3: SENSORES (Grade 4x4 = 16 sensores)
+// 10 · Screen 3: SENSORES (Grade 4×4 de sensores)
 // ============================================================================
 
 private data class SensorTileSpec(
