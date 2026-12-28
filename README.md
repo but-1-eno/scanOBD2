@@ -1,43 +1,46 @@
 # OBD2 Scan
 
-O **OBD2 Scan** é um app Android para ler PIDs OBD2 e plotar os valores em tempo real num painel automotivo. O app se conecta à central eletrônica do veículo (ECU) por meio de um adaptador ELM327 com Bluetooth clássico (SPP/RFCOMM) e exibe dados como rotação, velocidade, temperaturas e carga do motor.
+Painel Android para ler PIDs OBD2 e plotar a telemetria do veículo em tempo real. O app se conecta a um adaptador ELM327 por Bluetooth clássico (SPP/RFCOMM), consulta a central eletrônica (ECU) e exibe as leituras em barras, escalas e indicadores numéricos.
 
-## O painel
+## Painel ao vivo
 
-A interface usa Kotlin, Jetpack Compose e Material 3. O painel abre em tela cheia, na horizontal. Deslize para os lados para navegar entre as telas.
+O painel abre em tela cheia na horizontal. Deslize para os lados para mudar de tela.
 
-| Tela | O que mostra |
+| Tela | O que você pode acompanhar |
 | --- | --- |
-| **Direção** | RPM, velocidade, avanço da ignição, temperatura do motor, carga, lambda e consumo, conforme os dados disponíveis. |
-| **Direção · Pedal** | Mostradores de direção com uma barra lateral para a posição da borboleta (TPS). |
-| **Mecânica** | Correções de combustível de curto e longo prazo, TPS, sondas de oxigênio, teor de etanol e pressão barométrica. |
-| **Sensores** | Grade com leituras individuais e suas unidades. |
-| **Config** | Tema, contraste, orientação do mostrador de RPM, limite do alerta de troca de marcha e diagnóstico da comunicação. |
+| **Direção** | Rotação, velocidade, avanço da ignição, temperatura do líquido de arrefecimento, carga do motor, lambda e consumo. |
+| **Direção · Pedal** | Painel de direção com uma barra lateral que mostra a abertura da borboleta (TPS). |
+| **Mecânica** | Correções de combustível de curto e longo prazo, sondas de oxigênio, teor de etanol e pressão barométrica. |
+| **Sensores** | Grade de leituras individuais, com valor e unidade. |
+| **Config** | Cores e contraste do painel, posição do mostrador de RPM, limite do alerta de troca de marcha e dados da conexão. |
 
-## O que o Kotlin faz
+Na conexão, o app identifica o protocolo e descobre quais PIDs do **Modo 01** a ECU informa como disponíveis. Cada sinal tem seu próprio intervalo de consulta. Em **Config**, você pode ver a versão do adaptador, a ECU selecionada, a quantidade de PIDs suportados e ativos, a taxa de leitura e a latência. Leituras ausentes ou desatualizadas aparecem como **—**.
 
-1. **Conecta e descobre os PIDs.** A `MainActivity` lista os adaptadores já pareados, e o `TelemetryEngine` tenta reconectar ao último adaptador salvo ao abrir o app. O `ElmBluetooth` inicializa o ELM327, identifica o protocolo e consulta os mapas de suporte do Modo 01 para descobrir quais PIDs a ECU anuncia.
-2. **Lê e interpreta os dados.** O `ElmBluetooth` agenda as consultas de acordo com o intervalo de cada sensor. O `ElmProtocol` interpreta as respostas, e `Telemetry.kt` converte os bytes em valores com unidades, como RPM, km/h, °C e kPa. O diagnóstico mostra a taxa de leitura e a latência observadas.
-3. **Atualiza os mostradores.** O `HudViewModel` fornece o estado ao Compose, que atualiza barras, escalas e valores numéricos. Leituras indisponíveis ou desatualizadas aparecem como **—**. O cálculo de consumo em km/L depende de leituras válidas de velocidade e vazão de combustível.
-4. **Coleta e grava em segundo plano.** O `TelemetryService` mantém a coleta ativa com o app minimizado e usa a localização do Android quando autorizada. Com o veículo conectado e a função **REC** ativa, `TelemetryDatabase.kt` registra sessões, amostras de PIDs e localização no SQLite local e consolida os dados disponíveis por segundo.
+O consumo em km/L depende de leituras de velocidade e vazão de combustível. A luz de troca de marcha depende de leituras recentes de rotação, velocidade e marcha engatada, além do limite configurado.
 
-## Como usar
+## Conectar ao veículo
 
-1. Pareie um ELM327 com suporte a **Bluetooth clássico SPP** nos ajustes do Android.
-2. Com o veículo estacionado e a ignição ligada, abra o app, toque em **Conectar Bluetooth**, conceda a permissão solicitada e escolha o adaptador.
-3. Aguarde a descoberta dos PIDs. As métricas exibidas dependem dos dados que a ECU disponibiliza no Modo 01.
+1. Com o veículo estacionado e a ignição ligada, ligue um ELM327 com suporte a Bluetooth clássico (SPP) à tomada OBD2 e pareie o adaptador nos ajustes de Bluetooth do Android.
+2. Abra o app, toque em **CONECTAR BLUETOOTH**, autorize o acesso a dispositivos próximos se solicitado e selecione o adaptador pareado.
+3. Aguarde a descoberta dos PIDs. Na próxima abertura, o app tenta reconectar ao último adaptador salvo.
 
-Para explorar o painel sem hardware, selecione **Entrar em simulação** na tela inicial. Nesse modo, o app exibe valores gerados localmente e a gravação fica desativada.
+Para conhecer o painel sem veículo ou adaptador, escolha **Entrar em simulação** na tela inicial.
 
-## Compilar o app
+## Gravar uma sessão
 
-Abra a pasta `android/` no Android Studio com **JDK 17** e a **plataforma Android SDK 36**. O app roda no Android 6.0 (API 23) ou superior. Para compilar e verificar pelo PowerShell, execute a partir da raiz do repositório.
+Com o veículo conectado, use **REC** para controlar a gravação. O app salva as sessões e as amostras OBD2 em um banco SQLite no aparelho. Com a permissão de localização, a sessão também pode incluir posição, altitude e velocidade de GPS. O banco mantém as amostras individuais e uma série consolidada por segundo.
+
+O serviço de telemetria mantém a coleta ativa com o app minimizado. Para encerrar a conexão e a gravação, use **ENCERRAR APLICATIVO** em **Config**. As leituras do simulador são apenas para visualização.
+
+## Compilar
+
+O app requer **Android 6.0 (API 23) ou superior**. Para compilar, abra a pasta `android/` no Android Studio com **JDK 17** e a **plataforma Android SDK 36**. No Windows, execute a partir da raiz do repositório.
 
 ```powershell
 Set-Location .\android
 .\gradlew.bat testDebugUnitTest lintDebug assembleDebug
 ```
 
-O APK de depuração fica em `android/app/build/outputs/apk/debug/app-debug.apk` e pode ser instalado pelo Android Studio ou pelo ADB.
+O APK de depuração é gerado em `android/app/build/outputs/apk/debug/app-debug.apk`.
 
-A documentação interna detalha a arquitetura, o protocolo e o armazenamento. [Documentação técnica do Android](android/docs/README.md)
+Para detalhes do fluxo de leitura, da interface e do banco local, consulte a [documentação técnica do app](android/docs/README.md).
