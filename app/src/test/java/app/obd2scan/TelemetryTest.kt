@@ -33,6 +33,33 @@ class TelemetryTest {
     }
 
     @Test
+    fun pidEditorAcceptsMode01AndRejectsDiscoveryPidsAndOtherModes() {
+        assertEquals(0x5E, parsePid(" 0x5e "))
+        assertEquals(0x5E, parsePid("015E"))
+        for (input in listOf("", "-1", " 22F190", "025E", "0100", "20", "01E0", "100")) {
+            assertNull(parsePid(input))
+        }
+    }
+
+    @Test
+    fun pollingUsesManualPidEvenWhenEcuDidNotAdvertiseItAndRestoreUsesDefault() {
+        val advertised = setOf(Signal.Speed.pid, Signal.LambdaCurrent.pid, Signal.LambdaVoltage.pid)
+        val defaults = pollingPids(advertised, emptyMap())
+        assertNull(defaults[Signal.FuelRate])
+        assertNull(defaults[Signal.LambdaVoltage])
+        assertEquals(Signal.LambdaCurrent.pid, defaults[Signal.LambdaCurrent])
+
+        val remapped = pollingPids(advertised, mapOf(Signal.FuelRate to 0x9D, Signal.LambdaVoltage to 0x25))
+        assertEquals(0x9D, remapped[Signal.FuelRate])
+        assertEquals(0x25, remapped[Signal.LambdaVoltage])
+        assertNull(remapped[Signal.LambdaCurrent])
+        assertEquals(Signal.Speed.pid, remapped[Signal.Speed])
+
+        val forced = pollingPids(advertised, mapOf(Signal.FuelRate to Signal.FuelRate.pid))
+        assertEquals(Signal.FuelRate.pid, forced[Signal.FuelRate])
+    }
+
+    @Test
     fun consumptionResetKeepsAdvanceExtremesAndCurrentConsumption() {
         val stats = SessionStatistics()
         stats.advance(18.5)

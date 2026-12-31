@@ -5,6 +5,7 @@ import android.bluetooth.BluetoothSocket
 import android.os.SystemClock
 import java.io.IOException
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
@@ -17,9 +18,13 @@ internal sealed interface ElmEvent {
         val ecu: String,
         val protocol: String,
         val adapterVersion: String?,
-        val supportedPidCount: Int,
-        val activePidCount: Int,
-        val targetRateHz: Double,
+    ) : ElmEvent
+
+    data class PidPlan(
+        val advertised: Set<Int>,
+        val polling: Map<Signal, Int>,
+        val scanFinished: Boolean,
+        val scanFailed: Boolean = false,
     ) : ElmEvent
 
     data class Sample(
@@ -31,9 +36,14 @@ internal sealed interface ElmEvent {
 
 internal class ElmBluetooth(private val socket: BluetoothSocket) {
     private var previousCommandMs: Long? = null
+    private val scanRequested = AtomicBoolean(false)
+
+    fun scanPids() {
+        scanRequested.set(true)
+    }
 
     @SuppressLint("MissingPermission")
-    fun events() = flow<ElmEvent> {
+    fun events(pidOverrides: () -> Map<Signal, Int>) = flow<ElmEvent> {
         try {
             coroutineScope {
                 val timeout = launch {
@@ -66,47 +76,70 @@ internal class ElmBluetooth(private val socket: BluetoothSocket) {
                 ?: basic.keys.firstOrNull { basic.getValue(it).size == 4 }
                 ?: throw IOException("A ECU não respondeu. Verifique a ignição e o adaptador.")
 
-            val pids = ElmProtocol.supported(0, basic.getValue(ecu)).toMutableSet()
-            for (base in 0x20..0xA0 step 0x20) {
-                if (base !in pids) break
-                val map = request(base, protocol)[ecu] ?: break
-                pids += ElmProtocol.supported(base, map)
-            }
-            val supportedDataPidCount = pids.count { it % 0x20 != 0 }
-            val supported = Signal.entries.filter { signal ->
-                signal.pid in pids && !(signal == Signal.LambdaVoltage && Signal.LambdaCurrent.pid in pids)
-            }
-            if (supported.isEmpty()) throw IOException("A ECU não anunciou os dados usados pelo painel.")
+            var pids = discoverPids(ecu, protocol, basic.getValue(ecu))
+            var overrides = pidOverrides()
+            var polling = pollingPids(pids, overrides)
 
             emit(
                 ElmEvent.Connected(
                     ecu = ecu,
                     protocol = protocol,
                     adapterVersion = adapterVersion,
-                    supportedPidCount = supportedDataPidCount,
-                    activePidCount = supported.size,
-                    targetRateHz = targetPollingRateHz(supported),
                 ),
             )
 
-            val due = supported.associateWith { 0L }.toMutableMap()
+            emit(ElmEvent.PidPlan(pids, polling, scanFinished = false))
+            val due = polling.keys.associateWith { 0L }.toMutableMap()
             while (true) {
-                val signal = supported.minBy { due.getValue(it) }
+                val scan = scanRequested.getAndSet(false)
+                val basicMap = if (scan) request(0, protocol)[ecu] else null
+                if (basicMap?.size == 4) pids = discoverPids(ecu, protocol, basicMap)
+                val requestedOverrides = pidOverrides()
+                if (scan || requestedOverrides != overrides) {
+                    overrides = requestedOverrides
+                    val next = pollingPids(pids, overrides)
+                    due.keys.retainAll(next.keys)
+                    for ((signal, pid) in next) {
+                        if (polling[signal] != pid) due[signal] = 0L
+                    }
+                    polling = next
+                    emit(ElmEvent.PidPlan(pids, polling, scanFinished = scan, scanFailed = scan && basicMap?.size != 4))
+                }
+                val signal = due.minByOrNull { it.value }?.key
+                if (signal == null) {
+                    delay(100)
+                    continue
+                }
                 val waitingMs = due.getValue(signal) - SystemClock.elapsedRealtime()
-                if (waitingMs > 0) delay(waitingMs)
+                if (waitingMs > 0) {
+                    delay(waitingMs.coerceAtMost(100L))
+                    continue
+                }
+                val pid = polling.getValue(signal)
                 val reqStartMs = SystemClock.elapsedRealtime()
-                val payload = request(signal.pid, protocol)[ecu]
+                val payload = request(pid, protocol)[ecu]
                 val now = SystemClock.elapsedRealtime()
                 val latencyMs = (now - reqStartMs).coerceAtLeast(1L)
                 val number = payload?.let(signal::decode)
                 val rawHex = payload?.joinToString("") { "%02X".format(Locale.US, it.toInt() and 255) }
                 due[signal] = now + signal.periodMs
-                emit(ElmEvent.Sample(signal, number?.let { Reading(it, now, rawHex) }, latencyMs))
+                emit(ElmEvent.Sample(signal, number?.let { Reading(it, now, rawHex, pid) }, latencyMs))
             }
         } finally {
             close()
         }
     }.flowOn(Dispatchers.IO)
+
+    private suspend fun discoverPids(ecu: String, protocol: String, basic: ByteArray?): Set<Int> {
+        if (basic?.size != 4) throw IOException("A ECU não respondeu à consulta de PIDs 0100.")
+        val pids = ElmProtocol.supported(0, basic).toMutableSet()
+        for (base in 0x20..0xE0 step 0x20) {
+            if (base !in pids) break
+            val map = request(base, protocol)[ecu] ?: break
+            pids += ElmProtocol.supported(base, map)
+        }
+        return pids.filterTo(mutableSetOf(), ::isDataPid)
+    }
 
     private fun parseAdapterVersion(raw: String): String? =
         raw.lineSequence()

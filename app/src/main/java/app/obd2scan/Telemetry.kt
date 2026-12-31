@@ -33,6 +33,29 @@ internal fun elmProtocolDescription(protocol: String?): String = when (protocol?
 internal fun targetPollingRateHz(signals: Iterable<Signal>): Double =
     round(signals.sumOf { 1000.0 / it.periodMs } * 10.0) / 10.0
 
+internal fun Int.toPidHex(): String = "%02X".format(Locale.US, this)
+
+internal fun isDataPid(pid: Int): Boolean = pid in 1..255 && pid % 0x20 != 0
+
+internal fun parsePid(input: String): Int? {
+    val hex = input.trim().uppercase(Locale.US).removePrefix("0X")
+    val digits = if (hex.length == 4 && hex.startsWith("01")) hex.drop(2) else hex
+    return digits.takeIf { it.length in 1..2 && it.all { digit -> digit in '0'..'9' || digit in 'A'..'F' } }
+        ?.toIntOrNull(16)?.takeIf(::isDataPid)
+}
+
+internal fun pollingPids(advertised: Set<Int>, overrides: Map<Signal, Int>): Map<Signal, Int> = buildMap {
+    for (signal in Signal.entries) {
+        val pid = overrides[signal] ?: signal.pid
+        if (signal in overrides || pid in advertised) put(signal, pid)
+    }
+    if (Signal.LambdaVoltage !in overrides && Signal.LambdaCurrent in this) {
+        remove(Signal.LambdaVoltage)
+    } else if (Signal.LambdaVoltage in overrides && Signal.LambdaCurrent !in overrides && Signal.LambdaVoltage in this) {
+        remove(Signal.LambdaCurrent)
+    }
+}
+
 internal enum class Signal(
     val pid: Int,
     val bytes: Int,
@@ -63,8 +86,6 @@ internal enum class Signal(
     ModuleVoltage(0x42, 2, 2000, "V", "MODULE_VOLTAGE"),
     Ethanol(0x52, 1, 5000, "%", "ETHANOL");
 
-    val pidHex: String = "%02X".format(Locale.US, pid)
-
     fun decode(payload: ByteArray): Double? {
         if (payload.size != bytes) return null
         val a = payload[0].toInt() and 255
@@ -90,6 +111,7 @@ internal data class Reading(
     val number: Double,
     val timeMs: Long,
     val rawHex: String? = null,
+    val pid: Int? = null,
 )
 
 internal data class ThroughputSnapshot(
@@ -158,6 +180,11 @@ internal data class HudState(
     val adapterVersion: String? = null,
     val supportedPidCount: Int = 0,
     val activePidCount: Int = 0,
+    val pidOverrides: Map<Signal, Int> = emptyMap(),
+    val advertisedPids: Set<Int> = emptySet(),
+    val polledPids: Map<Signal, Int> = emptyMap(),
+    val scanningPids: Boolean = false,
+    val pidScanFailed: Boolean = false,
     val targetRateHz: Double = 0.0,
     val actualRateHz: Double? = null,
     val avgLatencyMs: Double? = null,
@@ -182,6 +209,11 @@ internal data class HudState(
     val shiftLightExpiresAtMs: Long? = null,
 ) {
     enum class Mode { Splash, Simulation, Connecting, Connected, Disconnected }
+
+    fun configuredPid(signal: Signal): Int = pidOverrides[signal] ?: signal.pid
+
+    fun pidLabel(signal: Signal): String =
+        "0x" + (if (mode == Mode.Simulation) signal.pid else polledPids[signal] ?: configuredPid(signal)).toPidHex()
 
     val isActivelyRecording: Boolean
         get() = isRecording && mode == Mode.Connected
@@ -218,6 +250,11 @@ internal class SessionStatistics {
     private var fuelLitres = 0.0
     private var lastPair: Pair<Reading, Reading>? = null
     private var averageStartedAtMs = 0L
+
+    fun resetAdvance() {
+        low = null
+        high = null
+    }
 
     fun advance(value: Double) {
         low = minOf(low ?: value, value)

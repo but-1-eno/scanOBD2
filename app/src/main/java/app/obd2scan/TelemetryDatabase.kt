@@ -217,6 +217,7 @@ internal class TelemetryRecorder(
             val sessionId: String,
             val timestampMs: Long,
             val signal: Signal,
+            val pid: Int,
             val value: Double,
             val rawHex: String?,
         ) : RecordEvent
@@ -259,12 +260,14 @@ internal class TelemetryRecorder(
         value: Double,
         rawHex: String?,
         timestampMs: Long = System.currentTimeMillis(),
+        pid: Int = signal.pid,
     ) {
         queue.trySend(
             RecordEvent.PidSample(
                 sessionId = sessionId,
                 timestampMs = timestampMs,
                 signal = signal,
+                pid = pid,
                 value = value,
                 rawHex = rawHex,
             ),
@@ -476,7 +479,7 @@ internal class TelemetryRecorder(
                             stmt.clearBindings()
                             stmt.bindString(1, sample.sessionId)
                             stmt.bindLong(2, sample.timestampMs)
-                            stmt.bindString(3, sample.signal.pidHex)
+                            stmt.bindString(3, sample.pid.toPidHex())
                             stmt.bindString(4, sample.signal.sqlName)
                             stmt.bindDouble(5, sample.value)
                             stmt.bindString(6, sample.signal.unit)

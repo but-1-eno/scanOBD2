@@ -23,6 +23,8 @@ internal class HudViewModel(application: Application) : AndroidViewModel(applica
     fun onPermissionsUpdated() = engine.onPermissionsUpdated()
 
     fun resetAverage() = engine.resetAverage()
+    fun scanPids() = engine.scanPids()
+    fun setPid(signal: Signal, pid: Int?) = engine.setPid(signal, pid)
 
     fun toggleRecording() = engine.toggleRecording()
 
@@ -45,6 +47,10 @@ internal fun HudState.asDisconnectedError(message: String): HudState = copy(
     adapterVersion = null,
     supportedPidCount = 0,
     activePidCount = 0,
+    advertisedPids = emptySet(),
+    polledPids = emptyMap(),
+    scanningPids = false,
+    pidScanFailed = false,
     targetRateHz = 0.0,
     actualRateHz = null,
     avgLatencyMs = null,

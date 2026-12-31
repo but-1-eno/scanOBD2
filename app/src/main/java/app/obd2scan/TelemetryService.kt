@@ -65,6 +65,7 @@ internal class TelemetryEngine private constructor(context: Context) {
             backgroundHex = preferences.backgroundHex,
             strongBorders = preferences.strongBorders,
             verticalRpmLayout = preferences.verticalRpmLayout,
+            pidOverrides = preferences.loadPidOverrides(),
             splashProgress = 0f,
             splashFallback = false,
             splashStatus = "Iniciando telemetria OBD2...",
@@ -215,7 +216,7 @@ internal class TelemetryEngine private constructor(context: Context) {
 
             bluetooth = session
             var connectedOnce = false
-            session.events().catch { error ->
+            session.events { state.value.pidOverrides }.catch { error ->
                 if (!connectedOnce) {
                     progressJob.join()
                     bluetooth = null
@@ -241,12 +242,8 @@ internal class TelemetryEngine private constructor(context: Context) {
                         preferences.saveLastDevice(resolvedName, remoteDevice.address)
                         onBluetoothConnected(resolvedName, remoteDevice.address, event)
                     }
-                    is ElmEvent.Sample -> {
-                        val now = SystemClock.elapsedRealtime()
-                        val perf = throughput.record(now, event.latencyMs)
-                        storeAndRecord(event.signal, event.reading)
-                        publish(now, perf)
-                    }
+                    is ElmEvent.PidPlan -> onPidPlan(event)
+                    is ElmEvent.Sample -> onPidSample(event)
                 }
             }
         }
@@ -306,7 +303,7 @@ internal class TelemetryEngine private constructor(context: Context) {
         }
         bluetooth = session
         worker = scope.launch {
-            session.events().catch { error ->
+            session.events { state.value.pidOverrides }.catch { error ->
                 showError(error.message ?: "Não foi possível conectar por Bluetooth.")
             }.collect { event ->
                 when (event) {
@@ -314,12 +311,8 @@ internal class TelemetryEngine private constructor(context: Context) {
                         preferences.saveLastDevice(deviceName, deviceAddress)
                         onBluetoothConnected(deviceName, deviceAddress, event)
                     }
-                    is ElmEvent.Sample -> {
-                        val now = SystemClock.elapsedRealtime()
-                        val perf = throughput.record(now, event.latencyMs)
-                        storeAndRecord(event.signal, event.reading)
-                        publish(now, perf)
-                    }
+                    is ElmEvent.PidPlan -> onPidPlan(event)
+                    is ElmEvent.Sample -> onPidSample(event)
                 }
             }
         }
@@ -344,9 +337,6 @@ internal class TelemetryEngine private constructor(context: Context) {
                 deviceName = deviceName,
                 deviceAddress = deviceAddress,
                 adapterVersion = connected.adapterVersion,
-                supportedPidCount = connected.supportedPidCount,
-                activePidCount = connected.activePidCount,
-                targetRateHz = connected.targetRateHz,
                 actualRateHz = null,
                 avgLatencyMs = null,
                 minLatencyMs = null,
@@ -370,6 +360,52 @@ internal class TelemetryEngine private constructor(context: Context) {
             )
         }
         TelemetryService.syncWithEngine(appContext)
+    }
+
+    fun scanPids() {
+        val session = bluetooth ?: return
+        val current = state.value
+        if (current.mode != HudState.Mode.Connected || current.scanningPids) return
+        mutableState.update { it.copy(scanningPids = true, pidScanFailed = false) }
+        session.scanPids()
+    }
+
+    fun setPid(signal: Signal, pid: Int?) {
+        if (pid != null && !isDataPid(pid)) return
+        preferences.savePid(signal, pid)
+        mutableState.update {
+            val overrides = if (pid == null) it.pidOverrides - signal else it.pidOverrides + (signal to pid)
+            it.copy(pidOverrides = overrides)
+        }
+    }
+
+    private fun onPidPlan(event: ElmEvent.PidPlan) {
+        val current = state.value
+        val changed = (current.polledPids.keys + event.polling.keys).filter { signal ->
+            current.polledPids[signal] != event.polling[signal]
+        }
+        val now = SystemClock.elapsedRealtime()
+        changed.forEach { readings.remove(it) }
+        if (Signal.Advance in changed) statistics.resetAdvance()
+        if (Signal.Speed in changed || Signal.FuelRate in changed) statistics.resetAverage(now)
+        mutableState.update {
+            statistics.snapshot(it, readings, now).copy(
+                advertisedPids = event.advertised,
+                polledPids = event.polling,
+                supportedPidCount = event.advertised.size,
+                activePidCount = event.polling.size,
+                targetRateHz = targetPollingRateHz(event.polling.keys),
+                scanningPids = it.scanningPids && !event.scanFinished,
+                pidScanFailed = if (event.scanFinished) event.scanFailed else it.pidScanFailed,
+            )
+        }
+    }
+
+    private fun onPidSample(event: ElmEvent.Sample) {
+        val now = SystemClock.elapsedRealtime()
+        val perf = throughput.record(now, event.latencyMs)
+        storeAndRecord(event.signal, event.reading)
+        publish(now, perf)
     }
 
     fun disconnect() {
@@ -592,6 +628,10 @@ internal class TelemetryEngine private constructor(context: Context) {
                 adapterVersion = null,
                 supportedPidCount = 0,
                 activePidCount = 0,
+                advertisedPids = emptySet(),
+                polledPids = emptyMap(),
+                scanningPids = false,
+                pidScanFailed = false,
                 targetRateHz = 0.0,
                 actualRateHz = null,
                 avgLatencyMs = null,
@@ -656,6 +696,7 @@ internal class TelemetryEngine private constructor(context: Context) {
                 signal = signal,
                 value = reading.number,
                 rawHex = reading.rawHex,
+                pid = reading.pid ?: signal.pid,
                 timestampMs = wallTimestampMs,
             )
         }
@@ -838,7 +879,7 @@ internal class TelemetryService : Service() {
         ).build()
 
         return builder
-            .setSmallIcon(R.drawable.ic_obd2_gauge)
+            .setSmallIcon(R.drawable.ic_vw_logo)
             .setContentTitle(title)
             .setContentText(subtitle)
             .setContentIntent(openIntent)

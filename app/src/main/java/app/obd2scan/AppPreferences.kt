@@ -158,6 +158,20 @@ internal class AppPreferences(context: Context) {
         get() = prefs.getBoolean(KEY_RECORDING, true)
         set(value) = prefs.edit().putBoolean(KEY_RECORDING, value).apply()
 
+    fun loadPidOverrides(): Map<Signal, Int> = buildMap {
+        for (signal in Signal.entries) {
+            val pid = prefs.getInt("pid_${signal.sqlName}", -1)
+            if (isDataPid(pid)) put(signal, pid)
+        }
+    }
+
+    fun savePid(signal: Signal, pid: Int?) {
+        val key = "pid_${signal.sqlName}"
+        val edit = prefs.edit()
+        if (pid == null) edit.remove(key) else edit.putInt(key, pid)
+        edit.apply()
+    }
+
     var lastDeviceName: String?
         get() = prefs.getString(KEY_DEVICE_NAME, null)?.takeIf { it.isNotBlank() }
         private set(value) = prefs.edit().putString(KEY_DEVICE_NAME, value).apply()

@@ -137,6 +137,8 @@ internal fun Hud(
     onSetVerticalRpmLayout: (Boolean) -> Unit,
     onAdjustShiftRpm: (Int) -> Unit,
     onResetThemeDefaults: () -> Unit,
+    onScanPids: () -> Unit,
+    onSetPid: (Signal, Int?) -> Unit,
 ) {
     if (state.mode == HudState.Mode.Splash) {
         SplashScreen(
@@ -196,6 +198,8 @@ internal fun Hud(
                     onSetVerticalRpmLayout = onSetVerticalRpmLayout,
                     onAdjustShiftRpm = onAdjustShiftRpm,
                     onResetThemeDefaults = onResetThemeDefaults,
+                    onScanPids = onScanPids,
+                    onSetPid = onSetPid,
                 )
             } else {
                 Column(
@@ -253,6 +257,8 @@ internal fun Hud(
                                     onSetVerticalRpmLayout = onSetVerticalRpmLayout,
                                     onAdjustShiftRpm = onAdjustShiftRpm,
                                     onResetThemeDefaults = onResetThemeDefaults,
+                                    onScanPids = onScanPids,
+                                    onSetPid = onSetPid,
                                 )
                             }
                         }
@@ -293,7 +299,7 @@ private fun SplashScreen(
             modifier = Modifier.padding(ui.dp(24f)),
         ) {
             Image(
-                painter = painterResource(R.drawable.ic_obd2_gauge),
+                painter = painterResource(R.drawable.ic_vw_logo),
                 contentDescription = "OBD2 Scan",
                 modifier = Modifier.size(ui.dp(96f)),
             )
@@ -903,7 +909,7 @@ internal fun CenterStageCard(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.SpaceEvenly,
         ) {
-            CardHeader("VELOCIDADE", "0x0D", palette, ui)
+            CardHeader("VELOCIDADE", state.pidLabel(Signal.Speed), palette, ui)
             Row(
                 verticalAlignment = Alignment.Bottom,
                 horizontalArrangement = Arrangement.spacedBy(ui.dp(6f)),
@@ -1080,7 +1086,7 @@ internal fun AdvanceCard(
     val maxTxt = state.advanceMax?.let { formatNumber(it, 1, signed = true) + "°" } ?: "—"
 
     HudCard(palette, ui, modifier) {
-        CardHeader("PONTO · AVANÇO", "0x0E", palette, ui)
+        CardHeader("PONTO · AVANÇO", state.pidLabel(Signal.Advance), palette, ui)
         MetricValueRow(
             valueText = formatNumber(adv, 1, signed = true),
             unit = "°",
@@ -1186,7 +1192,7 @@ internal fun LoadSegmentedCard(
 ) {
     val load = state.values[Signal.Load]
     HudCard(palette, ui, modifier) {
-        CardHeader("CARGA DO MOTOR", "0x04", palette, ui)
+        CardHeader("CARGA DO MOTOR", state.pidLabel(Signal.Load), palette, ui)
         MetricValueRow(
             valueText = formatNumber(load, 0),
             unit = "%",
@@ -1215,6 +1221,11 @@ internal fun LambdaClusterCard(
     modifier: Modifier,
 ) {
     val wideband = state.values[Signal.LambdaCurrent] ?: state.values[Signal.LambdaVoltage]
+    val lambdaSignal = when {
+        state.values[Signal.LambdaCurrent] != null -> Signal.LambdaCurrent
+        wideband != null -> Signal.LambdaVoltage
+        else -> Signal.O2PreCat
+    }
     val narrowband = state.values[Signal.O2PreCat]
 
     // Normalize mixture onto 0f (POBRE / lean) .. 0.5f (OK / stoich) .. 1f (RICA / rich)
@@ -1246,7 +1257,7 @@ internal fun LambdaClusterCard(
     }
 
     HudCard(palette, ui, modifier) {
-        CardHeader("LAMBDA · B1S1", if (wideband != null) "0x34" else "0x14", palette, ui)
+        CardHeader("LAMBDA · B1S1", state.pidLabel(lambdaSignal), palette, ui)
         MetricValueRow(
             valueText = valueText,
             unit = unitText,
@@ -1407,9 +1418,9 @@ internal fun MecanicaScreen(
                     .fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(gap),
             ) {
-                FuelTrimCard("STFT · CURTO PRAZO", "0x06", state.values[Signal.Stft], palette, ui, Modifier.weight(1f).fillMaxHeight())
-                FuelTrimCard("LTFT · LONGO PRAZO", "0x07", state.values[Signal.Trim], palette, ui, Modifier.weight(1f).fillMaxHeight())
-                TpsWedgeCard(state.values[Signal.TPS], palette, ui, Modifier.weight(1.1f).fillMaxHeight())
+                FuelTrimCard("STFT · CURTO PRAZO", state.pidLabel(Signal.Stft), state.values[Signal.Stft], palette, ui, Modifier.weight(1f).fillMaxHeight())
+                FuelTrimCard("LTFT · LONGO PRAZO", state.pidLabel(Signal.Trim), state.values[Signal.Trim], palette, ui, Modifier.weight(1f).fillMaxHeight())
+                TpsWedgeCard(state, palette, ui, Modifier.weight(1.1f).fillMaxHeight())
             }
             Row(
                 Modifier
@@ -1417,9 +1428,9 @@ internal fun MecanicaScreen(
                     .fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(gap),
             ) {
-                O2SensorCard("O2 PRÉ-CAT · B1S1", "0x14", state.values[Signal.O2PreCat], palette, ui, Modifier.weight(1f).fillMaxHeight())
-                O2SensorCard("O2 PÓS-CAT · B1S2", "0x15", state.values[Signal.O2PostCat], palette, ui, Modifier.weight(1f).fillMaxHeight())
-                EthanolSplitCard(state.values[Signal.Ethanol], palette, ui, Modifier.weight(1f).fillMaxHeight())
+                O2SensorCard("O2 PRÉ-CAT · B1S1", state.pidLabel(Signal.O2PreCat), state.values[Signal.O2PreCat], palette, ui, Modifier.weight(1f).fillMaxHeight())
+                O2SensorCard("O2 PÓS-CAT · B1S2", state.pidLabel(Signal.O2PostCat), state.values[Signal.O2PostCat], palette, ui, Modifier.weight(1f).fillMaxHeight())
+                EthanolSplitCard(state, palette, ui, Modifier.weight(1f).fillMaxHeight())
                 BarometricAtmCard(state, palette, ui, Modifier.weight(1f).fillMaxHeight())
             }
         }
@@ -1432,22 +1443,22 @@ internal fun MecanicaScreen(
                 Modifier.weight(1f).fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(gap),
             ) {
-                FuelTrimCard("STFT · CURTO", "0x06", state.values[Signal.Stft], palette, ui, Modifier.weight(1f).fillMaxHeight())
-                FuelTrimCard("LTFT · LONGO", "0x07", state.values[Signal.Trim], palette, ui, Modifier.weight(1f).fillMaxHeight())
+                FuelTrimCard("STFT · CURTO", state.pidLabel(Signal.Stft), state.values[Signal.Stft], palette, ui, Modifier.weight(1f).fillMaxHeight())
+                FuelTrimCard("LTFT · LONGO", state.pidLabel(Signal.Trim), state.values[Signal.Trim], palette, ui, Modifier.weight(1f).fillMaxHeight())
             }
-            TpsWedgeCard(state.values[Signal.TPS], palette, ui, Modifier.weight(0.95f).fillMaxWidth())
+            TpsWedgeCard(state, palette, ui, Modifier.weight(0.95f).fillMaxWidth())
             Row(
                 Modifier.weight(1f).fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(gap),
             ) {
-                O2SensorCard("O2 PRÉ · B1S1", "0x14", state.values[Signal.O2PreCat], palette, ui, Modifier.weight(1f).fillMaxHeight())
-                O2SensorCard("O2 PÓS · B1S2", "0x15", state.values[Signal.O2PostCat], palette, ui, Modifier.weight(1f).fillMaxHeight())
+                O2SensorCard("O2 PRÉ · B1S1", state.pidLabel(Signal.O2PreCat), state.values[Signal.O2PreCat], palette, ui, Modifier.weight(1f).fillMaxHeight())
+                O2SensorCard("O2 PÓS · B1S2", state.pidLabel(Signal.O2PostCat), state.values[Signal.O2PostCat], palette, ui, Modifier.weight(1f).fillMaxHeight())
             }
             Row(
                 Modifier.weight(1f).fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(gap),
             ) {
-                EthanolSplitCard(state.values[Signal.Ethanol], palette, ui, Modifier.weight(1f).fillMaxHeight())
+                EthanolSplitCard(state, palette, ui, Modifier.weight(1f).fillMaxHeight())
                 BarometricAtmCard(state, palette, ui, Modifier.weight(1f).fillMaxHeight())
             }
         }
@@ -1491,13 +1502,14 @@ internal fun FuelTrimCard(
 
 @Composable
 internal fun TpsWedgeCard(
-    tps: Double?,
+    state: HudState,
     palette: HudPalette,
     ui: UiScale,
     modifier: Modifier,
 ) {
+    val tps = state.values[Signal.TPS]
     HudCard(palette, ui, modifier) {
-        CardHeader("BORBOLETA · TPS", "0x11", palette, ui)
+        CardHeader("BORBOLETA · TPS", state.pidLabel(Signal.TPS), palette, ui)
         MetricValueRow(
             valueText = formatNumber(tps, 1),
             unit = "%",
@@ -1559,15 +1571,15 @@ internal fun O2SensorCard(
 
 @Composable
 internal fun EthanolSplitCard(
-    ethanolPct: Double?,
+    state: HudState,
     palette: HudPalette,
     ui: UiScale,
     modifier: Modifier,
 ) {
-    val eth = ethanolPct?.coerceIn(0.0, 100.0)
+    val eth = state.values[Signal.Ethanol]?.coerceIn(0.0, 100.0)
     val gas = eth?.let { (100.0 - it).coerceIn(0.0, 100.0) }
     HudCard(palette, ui, modifier) {
-        CardHeader("% ÁLCOOL · FLEX", "0x52", palette, ui)
+        CardHeader("% ÁLCOOL · FLEX", state.pidLabel(Signal.Ethanol), palette, ui)
         MetricValueRow(
             valueText = formatNumber(eth, 0),
             unit = "%",
@@ -1608,7 +1620,7 @@ internal fun BarometricAtmCard(
     }
 
     HudCard(palette, ui, modifier) {
-        CardHeader("BAROMÉTRICA", "0x33", palette, ui)
+        CardHeader("BAROMÉTRICA", state.pidLabel(Signal.Barometric), palette, ui)
         MetricValueRow(
             valueText = formatNumber(atm, 3),
             unit = "atm",
@@ -1674,7 +1686,7 @@ internal fun SensoresScreen(
 
     val tiles = listOf(
         SensorTileSpec(
-            "0x0C",
+            state.pidLabel(Signal.RPM),
             "ROTAÇÃO",
             rpm?.let { String.format(Portuguese, "%,d", it.roundToInt()) } ?: "—",
             "RPM",
@@ -1684,13 +1696,13 @@ internal fun SensoresScreen(
                 else -> palette.green
             },
         ),
-        SensorTileSpec("0x0D", "VELOCIDADE", formatNumber(v[Signal.Speed], 0), "km/h", valueOrMuted(v[Signal.Speed], palette.ink, palette)),
-        SensorTileSpec("0x04", "CARGA", formatNumber(v[Signal.Load], 0), "%", valueOrMuted(v[Signal.Load], palette.ink, palette)),
-        SensorTileSpec("0x11", "TPS", formatNumber(v[Signal.TPS], 1), "%", valueOrMuted(v[Signal.TPS], palette.ink, palette)),
-        SensorTileSpec("0x0E", "AVANÇO", formatNumber(v[Signal.Advance], 1, signed = true), "°", valueOrMuted(v[Signal.Advance], palette.ink, palette)),
-        SensorTileSpec("0x0B", "COLETOR MAP", formatNumber(v[Signal.MAP], 0), "kPa", valueOrMuted(v[Signal.MAP], palette.ink, palette)),
+        SensorTileSpec(state.pidLabel(Signal.Speed), "VELOCIDADE", formatNumber(v[Signal.Speed], 0), "km/h", valueOrMuted(v[Signal.Speed], palette.ink, palette)),
+        SensorTileSpec(state.pidLabel(Signal.Load), "CARGA", formatNumber(v[Signal.Load], 0), "%", valueOrMuted(v[Signal.Load], palette.ink, palette)),
+        SensorTileSpec(state.pidLabel(Signal.TPS), "TPS", formatNumber(v[Signal.TPS], 1), "%", valueOrMuted(v[Signal.TPS], palette.ink, palette)),
+        SensorTileSpec(state.pidLabel(Signal.Advance), "AVANÇO", formatNumber(v[Signal.Advance], 1, signed = true), "°", valueOrMuted(v[Signal.Advance], palette.ink, palette)),
+        SensorTileSpec(state.pidLabel(Signal.MAP), "COLETOR MAP", formatNumber(v[Signal.MAP], 0), "kPa", valueOrMuted(v[Signal.MAP], palette.ink, palette)),
         SensorTileSpec(
-            "0x0F",
+            state.pidLabel(Signal.Intake),
             "ADMISSÃO",
             formatNumber(intake, 0),
             "°C",
@@ -1701,11 +1713,11 @@ internal fun SensoresScreen(
                 else -> palette.green
             },
         ),
-        SensorTileSpec("0x33", "BAROMÉTRICA", formatNumber(atm, 3), "atm", valueOrMuted(atm, palette.ink, palette)),
-        SensorTileSpec("0x14", "O2 PRÉ B1S1", formatNumber(o2Pre, 2), "V", o2SemanticColor(o2Pre, palette)),
-        SensorTileSpec("0x15", "O2 PÓS B1S2", formatNumber(o2Post, 2), "V", o2SemanticColor(o2Post, palette)),
+        SensorTileSpec(state.pidLabel(Signal.Barometric), "BAROMÉTRICA", formatNumber(atm, 3), "atm", valueOrMuted(atm, palette.ink, palette)),
+        SensorTileSpec(state.pidLabel(Signal.O2PreCat), "O2 PRÉ B1S1", formatNumber(o2Pre, 2), "V", o2SemanticColor(o2Pre, palette)),
+        SensorTileSpec(state.pidLabel(Signal.O2PostCat), "O2 PÓS B1S2", formatNumber(o2Post, 2), "V", o2SemanticColor(o2Post, palette)),
         SensorTileSpec(
-            "0x44",
+            state.pidLabel(Signal.LambdaTarget),
             "LAMBDA ALVO",
             formatNumber(lambdaTarget, 2),
             "λ",
@@ -1716,10 +1728,10 @@ internal fun SensoresScreen(
                 else -> palette.green
             },
         ),
-        SensorTileSpec("06/07", "STFT / LTFT", combinedTrims, "%", combinedTrimColor),
-        SensorTileSpec("0x05", "ARREFEC.", formatNumber(coolant, 0), "°C", coolantSemanticColor(coolant, palette)),
+        SensorTileSpec(state.pidLabel(Signal.Stft).removePrefix("0x") + "/" + state.pidLabel(Signal.Trim).removePrefix("0x"), "STFT / LTFT", combinedTrims, "%", combinedTrimColor),
+        SensorTileSpec(state.pidLabel(Signal.Coolant), "ARREFEC.", formatNumber(coolant, 0), "°C", coolantSemanticColor(coolant, palette)),
         SensorTileSpec(
-            "0x42",
+            state.pidLabel(Signal.ModuleVoltage),
             "MÓDULO ECU",
             formatNumber(moduleV, 2),
             "V",
@@ -1731,7 +1743,7 @@ internal fun SensoresScreen(
             },
         ),
         SensorTileSpec(
-            "0x2F",
+            state.pidLabel(Signal.FuelLevel),
             "TANQUE",
             formatNumber(fuelLvl, 0),
             "%",
@@ -1741,7 +1753,7 @@ internal fun SensoresScreen(
                 else -> palette.green
             },
         ),
-        SensorTileSpec("0x52", "ÁLCOOL", formatNumber(ethanol, 0), "%", valueOrMuted(ethanol, palette.green, palette)),
+        SensorTileSpec(state.pidLabel(Signal.Ethanol), "ÁLCOOL", formatNumber(ethanol, 0), "%", valueOrMuted(ethanol, palette.green, palette)),
     )
 
     val gap = ui.dp(6f)
@@ -1869,6 +1881,8 @@ internal fun ConfigScreen(
     onSetVerticalRpmLayout: (Boolean) -> Unit,
     onAdjustShiftRpm: (Int) -> Unit,
     onResetThemeDefaults: () -> Unit,
+    onScanPids: () -> Unit,
+    onSetPid: (Signal, Int?) -> Unit,
 ) {
     var hexDraft by remember { mutableStateOf(state.backgroundHex) }
     var hexInvalid by remember { mutableStateOf(false) }
@@ -1958,6 +1972,8 @@ internal fun ConfigScreen(
                 modifier = Modifier.fillMaxWidth(),
             )
         }
+
+        PidSettingsActions(state, palette, ui, onScanPids, onSetPid)
 
         ObdAdapterDiagnosticsCard(
             state = state,
@@ -2676,7 +2692,7 @@ private fun SemanticDot(color: Color, ui: UiScale) {
 }
 
 @Composable
-private fun ActionChip(
+internal fun ActionChip(
     label: String,
     accent: Color,
     palette: HudPalette,

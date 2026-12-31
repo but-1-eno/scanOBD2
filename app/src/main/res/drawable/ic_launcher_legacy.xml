@@ -8,7 +8,7 @@
     </item>
     <item>
         <inset
-            android:drawable="@drawable/ic_obd2_gauge"
+            android:drawable="@drawable/ic_vw_logo"
             android:insetBottom="16%"
             android:insetLeft="16%"
             android:insetRight="16%"

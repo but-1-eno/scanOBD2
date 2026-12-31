@@ -58,6 +58,8 @@ internal fun VerticalRpmClusterLayout(
     onSetVerticalRpmLayout: (Boolean) -> Unit,
     onAdjustShiftRpm: (Int) -> Unit,
     onResetThemeDefaults: () -> Unit,
+    onScanPids: () -> Unit,
+    onSetPid: (Signal, Int?) -> Unit,
 ) {
     val pad = ui.dp(10f)
     val gap = ui.dp(7f)
@@ -114,6 +116,8 @@ internal fun VerticalRpmClusterLayout(
                             onSetVerticalRpmLayout = onSetVerticalRpmLayout,
                             onAdjustShiftRpm = onAdjustShiftRpm,
                             onResetThemeDefaults = onResetThemeDefaults,
+                            onScanPids = onScanPids,
+                            onSetPid = onSetPid,
                         )
                     }
                 }
@@ -659,9 +663,9 @@ private fun VerticalMecanicaScreen(
                     .fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(gap),
             ) {
-                FuelTrimCard("STFT · CURTO PRAZO", "0x06", state.values[Signal.Stft], palette, ui, Modifier.weight(1f).fillMaxHeight())
-                FuelTrimCard("LTFT · LONGO PRAZO", "0x07", state.values[Signal.Trim], palette, ui, Modifier.weight(1f).fillMaxHeight())
-                TpsWedgeCard(state.values[Signal.TPS], palette, ui, Modifier.weight(1.12f).fillMaxHeight())
+                FuelTrimCard("STFT · CURTO PRAZO", state.pidLabel(Signal.Stft), state.values[Signal.Stft], palette, ui, Modifier.weight(1f).fillMaxHeight())
+                FuelTrimCard("LTFT · LONGO PRAZO", state.pidLabel(Signal.Trim), state.values[Signal.Trim], palette, ui, Modifier.weight(1f).fillMaxHeight())
+                TpsWedgeCard(state, palette, ui, Modifier.weight(1.12f).fillMaxHeight())
             }
             Row(
                 Modifier
@@ -669,9 +673,9 @@ private fun VerticalMecanicaScreen(
                     .fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(gap),
             ) {
-                O2SensorCard("O2 PRÉ-CAT · B1S1", "0x14", state.values[Signal.O2PreCat], palette, ui, Modifier.weight(1f).fillMaxHeight())
-                O2SensorCard("O2 PÓS-CAT · B1S2", "0x15", state.values[Signal.O2PostCat], palette, ui, Modifier.weight(1f).fillMaxHeight())
-                EthanolSplitCard(state.values[Signal.Ethanol], palette, ui, Modifier.weight(1f).fillMaxHeight())
+                O2SensorCard("O2 PRÉ-CAT · B1S1", state.pidLabel(Signal.O2PreCat), state.values[Signal.O2PreCat], palette, ui, Modifier.weight(1f).fillMaxHeight())
+                O2SensorCard("O2 PÓS-CAT · B1S2", state.pidLabel(Signal.O2PostCat), state.values[Signal.O2PostCat], palette, ui, Modifier.weight(1f).fillMaxHeight())
+                EthanolSplitCard(state, palette, ui, Modifier.weight(1f).fillMaxHeight())
                 BarometricAtmCard(state, palette, ui, Modifier.weight(1f).fillMaxHeight())
             }
         }

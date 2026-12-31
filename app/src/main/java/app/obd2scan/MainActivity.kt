@@ -95,6 +95,8 @@ internal class MainActivity : ComponentActivity() {
                     onSetVerticalRpmLayout = model::setVerticalRpmLayout,
                     onAdjustShiftRpm = model::adjustShiftLightRpm,
                     onResetThemeDefaults = model::resetThemeDefaults,
+                    onScanPids = model::scanPids,
+                    onSetPid = model::setPid,
                 )
                 if (confirmExit) {
                     AlertDialog(
